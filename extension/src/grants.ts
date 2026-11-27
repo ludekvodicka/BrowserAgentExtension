@@ -17,7 +17,7 @@ export class Grants {
   async setEnabled(id: string, enabled: boolean): Promise<boolean> {
     const tool = this.tools.find(item => item.id === id);
     if (!tool)
-      throw new Error("Unknown tool. Reopen the popup.");
+      throw new Error("Unknown tool. Reload the settings page.");
     if (enabled) {
       // The permission request must happen synchronously in the click handler's user gesture.
       const granted = tool.hosts.length ? this.permissions.request({ origins: tool.hosts }) : Promise.resolve(true);
@@ -48,7 +48,7 @@ export class Grants {
   async setGroupEnabled(ids: readonly string[], enabled: boolean): Promise<void> {
     const tools = ids.map(id => this.tools.find(item => item.id === id));
     if (tools.some(tool => !tool))
-      throw new Error("Unknown tool. Reopen the popup.");
+      throw new Error("Unknown tool. Reload the settings page.");
     if (tools.some(tool => tool!.hosts.length))
       throw new Error("A group switch covers only tools without site permissions.");
     const current = await this.state.read();

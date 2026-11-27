@@ -1,10 +1,16 @@
 export type PageLocator = { ref?: string; selector?: string; role?: string; name?: string };
 export type PageAction = "click" | "fill" | "type" | "select" | "check" | "press" | "scroll" | "hover" | "highlight";
-export type PageCommand = { operation: "snapshot" | "read" | "act"; origins: string[]; generation: string; limit: number;
+// locate and verify serve page.input: locate finds the element's point and prepares it, verify checks where a trusted pointer landed.
+export type PagePrepare = "pointer" | "focus" | "select";
+export type PageRect = { x: number; y: number; width: number; height: number };
+export type PageCommand = { operation: "snapshot" | "read" | "act" | "locate" | "verify" | "check"; origins: string[]; generation: string; limit: number;
   locator?: PageLocator; action?: PageAction; text?: string; values?: string[]; checked?: boolean; key?: string;
-  x?: number; y?: number; format?: "text" | "html"; newTab?: boolean; label?: string };
-export type PageElement = { ref: string; role: string; name: string; value?: string; checked?: boolean; disabled?: boolean };
-export type PageDocumentResult = { ok: true; elements?: PageElement[]; truncated?: boolean; content?: string; status?: string; origin?: string; url?: string }
+  x?: number; y?: number; format?: "text" | "html"; newTab?: boolean; label?: string; prepare?: PagePrepare; nonce?: string;
+  at?: { x: number; y: number }; filterRole?: string; query?: string; filterSelector?: string; includeRect?: boolean; waitText?: string };
+export type PageElement = { ref: string; role: string; name: string; value?: string; checked?: boolean; disabled?: boolean;
+  expanded?: boolean; pressed?: boolean; selected?: boolean; placeholder?: string; rect?: PageRect };
+export type PageDocumentResult = { ok: true; elements?: PageElement[]; truncated?: boolean; content?: string; status?: string; origin?: string; url?: string;
+  point?: { x: number; y: number }; hidden?: boolean; target?: string; matched?: boolean; match?: string }
   | { ok: false; code: "permission_missing" | "tab_not_ready" | "tool_args_invalid" | "tool_denied"; message: string };
 
 // Serialized into the isolated world: every runtime helper stays inside this function.
@@ -14,16 +20,23 @@ export function pageDocument(command: PageCommand): PageDocumentResult {
   if (documentOrigin === "null" || !command.origins.includes(documentOrigin))
     return fail("permission_missing", "This frame's exact origin is not granted.");
   type Snapshot = { generation: string; url: string; root: Element; refs: Map<string, Element> };
-  const context = globalThis as typeof globalThis & { __browserAgentSnapshot?: Snapshot };
+  const context = globalThis as typeof globalThis & { __browserAgentSnapshots?: Map<string, Snapshot> };
   const normalize = (text: string) => text.replace(/\s+/g, " ").trim();
   function visible(element: Element): boolean {
-    if (!element.isConnected || !element.getClientRects().length)
+    if (!element.isConnected)
+      return false;
+    // visibility is inherited, but a child may set it back to visible, so only the element's own computed value counts.
+    const own = getComputedStyle(element);
+    if (own.visibility === "hidden" || own.visibility === "collapse")
+      return false;
+    // A display:contents wrapper (common for portals) has no box of its own; its children have.
+    if (!element.getClientRects().length && !(own.display === "contents" && [...element.children].some(visible)))
       return false;
     let current: Element | null = element;
     while (current) {
       const style = getComputedStyle(current);
       if (current.hasAttribute("hidden") || current.hasAttribute("inert") || current.getAttribute("aria-hidden") === "true"
-        || style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse")
+        || style.display === "none")
         return false;
       current = current.parentElement ?? (current.getRootNode() as ShadowRoot).host ?? null;
     }
@@ -81,8 +94,83 @@ export function pageDocument(command: PageCommand): PageDocumentResult {
       || element.getAttribute("alt") || (element instanceof HTMLInputElement && ["button", "submit", "reset"].includes(element.type) ? element.value : "")
       || (role(element) === "textbox" ? "" : element.textContent) || element.getAttribute("title") || element.getAttribute("placeholder") || "").slice(0, 300);
   }
+  function placeholderOf(element: Element): string {
+    const raw = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement
+      ? element.placeholder : element.getAttribute("aria-placeholder") ?? "";
+    return normalize(raw).slice(0, 200);
+  }
+  function valueOf(element: Element): string | undefined {
+    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement)
+      return element instanceof HTMLInputElement && element.type === "password" ? "[redacted]" : element.value.slice(0, 1000);
+    if (element instanceof HTMLElement && element.isContentEditable)
+      return (element.textContent ?? "").slice(0, 1000);
+    return undefined;
+  }
+  function visibleText(root: Element): string {
+    const parts: string[] = [];
+    function walk(node: Node): void {
+      for (const child of node.childNodes)
+        if (child.nodeType === Node.TEXT_NODE)
+          parts.push(child.textContent ?? "");
+        else if (child instanceof Element && !child.matches("script,style,noscript,iframe") && visible(child)) {
+          walk(child);
+          if (child.shadowRoot)
+            walk(child.shadowRoot);
+          parts.push(" ");
+        }
+    }
+    walk(root);
+    if (root.shadowRoot)
+      walk(root.shadowRoot);
+    return normalize(parts.join(""));
+  }
+  function matchesFilter(element: Element, elementRole: string, entryName: string, entryValue: string | undefined, entryPlaceholder: string): boolean {
+    if (command.filterRole && elementRole !== command.filterRole)
+      return false;
+    if (command.filterSelector && !element.matches(command.filterSelector))
+      return false;
+    if (command.query) {
+      const needle = command.query.toLowerCase();
+      if (!entryName.toLowerCase().includes(needle) && !(entryValue ?? "").toLowerCase().includes(needle)
+        && !entryPlaceholder.toLowerCase().includes(needle))
+        return false;
+    }
+    return true;
+  }
 
-  if (command.operation === "snapshot") {
+  if (command.operation === "snapshot" || command.operation === "check") {
+    if (command.filterSelector) {
+      try {
+        document.documentElement.matches(command.filterSelector);
+      } catch {
+        return fail("tool_args_invalid", "Invalid CSS selector.");
+      }
+    }
+    if (command.operation === "check") {
+      if (command.waitText && !command.filterRole && !command.query && !command.filterSelector) {
+        const text = visibleText(document.body ?? document.documentElement);
+        const matched = text.toLowerCase().includes(command.waitText.toLowerCase());
+        return { ok: true, matched, ...(matched ? { match: command.waitText } : {}), origin: documentOrigin };
+      }
+      const scanned = scan(document);
+      const waitNeedle = command.waitText?.toLowerCase();
+      for (const element of scanned.elements) {
+        if (!visible(element))
+          continue;
+        const elementRole = role(element);
+        if (!elementRole && !command.filterSelector)
+          continue;
+        const entryName = name(element);
+        const entryValue = valueOf(element);
+        const entryPlaceholder = placeholderOf(element);
+        if (!matchesFilter(element, elementRole, entryName, entryValue, entryPlaceholder))
+          continue;
+        if (waitNeedle && !visibleText(element).toLowerCase().includes(waitNeedle) && !entryName.toLowerCase().includes(waitNeedle))
+          continue;
+        return { ok: true, matched: true, match: `${elementRole || element.tagName.toLowerCase()} "${entryName.slice(0, 80)}"`, origin: documentOrigin };
+      }
+      return { ok: true, matched: false, origin: documentOrigin };
+    }
     const refs = new Map<string, Element>();
     const entries: PageElement[] = [];
     const scanned = scan(document);
@@ -91,35 +179,89 @@ export function pageDocument(command: PageCommand): PageDocumentResult {
       const elementRole = role(element);
       if (!elementRole || !visible(element))
         continue;
+      const entryName = name(element);
+      const entryValue = valueOf(element);
+      const entryPlaceholder = placeholderOf(element);
+      if (!matchesFilter(element, elementRole, entryName, entryValue, entryPlaceholder))
+        continue;
       if (entries.length >= command.limit) {
         truncated = true;
         break;
       }
       const ref = `e${entries.length + 1}`;
       refs.set(ref, element);
-      const entry: PageElement = { ref, role: elementRole, name: name(element) };
-      if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement)
-        entry.value = element instanceof HTMLInputElement && element.type === "password" ? "[redacted]" : element.value.slice(0, 1000);
-      else if (element instanceof HTMLElement && element.isContentEditable)
-        entry.value = (element.textContent ?? "").slice(0, 1000);
+      const entry: PageElement = { ref, role: elementRole, name: entryName };
+      if (entryValue !== undefined)
+        entry.value = entryValue;
       if (element instanceof HTMLInputElement && ["checkbox", "radio"].includes(element.type))
         entry.checked = element.checked;
       else if (element.hasAttribute("aria-checked"))
         entry.checked = element.getAttribute("aria-checked") === "true";
+      if (element.hasAttribute("aria-expanded"))
+        entry.expanded = element.getAttribute("aria-expanded") === "true";
+      if (element.hasAttribute("aria-pressed"))
+        entry.pressed = element.getAttribute("aria-pressed") === "true";
+      if (element.hasAttribute("aria-selected"))
+        entry.selected = element.getAttribute("aria-selected") === "true";
+      if (entryPlaceholder && entryPlaceholder !== entryName)
+        entry.placeholder = entryPlaceholder;
       if (element.matches(":disabled") || element.getAttribute("aria-disabled") === "true")
         entry.disabled = true;
+      if (command.includeRect) {
+        const box = element.getBoundingClientRect();
+        entry.rect = { x: Math.round(box.left), y: Math.round(box.top), width: Math.round(box.width), height: Math.round(box.height) };
+      }
       entries.push(entry);
     }
-    context.__browserAgentSnapshot = { generation: command.generation, url: location.href, root: document.documentElement, refs };
+    const history = context.__browserAgentSnapshots ?? new Map<string, Snapshot>();
+    const previous = [...history.values()].at(-1);
+    if (previous && (previous.url !== location.href || previous.root !== document.documentElement))
+      history.clear();
+    history.set(command.generation, { generation: command.generation, url: location.href, root: document.documentElement, refs });
+    while (history.size > 4)
+      history.delete(history.keys().next().value!);
+    context.__browserAgentSnapshots = history;
     return { ok: true, elements: entries, truncated, origin: documentOrigin };
-  } else if (command.operation !== "read" && command.operation !== "act")
+  } else if (command.operation !== "read" && command.operation !== "act" && command.operation !== "locate" && command.operation !== "verify")
     throw new Error("Unknown page operation.");
+
+  type Pointer = { nonce: string; target: Element; hit: Element | null; listener: (event: MouseEvent) => void };
+  const pointerContext = globalThis as typeof globalThis & { __browserAgentPointer?: Pointer };
+  // True when inner is element itself or lies inside it, also across open shadow roots.
+  function within(element: Element, inner: Element | null): boolean {
+    for (let current: Node | null = inner; current; current = current.parentNode ?? (current as ShadowRoot).host ?? null)
+      if (current === element)
+        return true;
+    return false;
+  }
+  const describe = (element: Element | null) => element ? `${role(element) || element.tagName.toLowerCase()} "${name(element).slice(0, 80)}"` : "nothing";
+  const deepHit = (x: number, y: number) => {
+    let hit = document.elementFromPoint(x, y);
+    while (hit?.shadowRoot) {
+      const inner = hit.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === hit)
+        break;
+      hit = inner;
+    }
+    return hit;
+  };
+  if (command.operation === "verify") {
+    const pointer = pointerContext.__browserAgentPointer;
+    if (!pointer || pointer.nonce !== command.nonce)
+      return fail("tab_not_ready", "The pointer check of this operation is missing. Retry the action.");
+    if (pointer.hit && within(pointer.target, pointer.hit)) {
+      document.removeEventListener("mousemove", pointer.listener, true);
+      return { ok: true, status: "hit" };
+    }
+    return fail("tab_not_ready", pointer.hit ? `The pointer reached ${describe(pointer.hit)} instead of ${describe(pointer.target)}; nothing was pressed. Something covers the element, or the page moved.`
+      : `No trusted pointer event reached ${describe(pointer.target)}; nothing was pressed. Another frame or overlay may cover it.`);
+  }
 
   const locator = command.locator;
   let target: Element | undefined;
   if (locator?.ref) {
-    const snapshot = context.__browserAgentSnapshot;
-    if (!snapshot || snapshot.generation !== command.generation || snapshot.url !== location.href || snapshot.root !== document.documentElement)
+    const snapshot = context.__browserAgentSnapshots?.get(command.generation);
+    if (!snapshot || snapshot.url !== location.href || snapshot.root !== document.documentElement)
       return fail("tab_not_ready", "Stale element ref. Take a new page.snapshot before using refs.");
     target = snapshot.refs.get(locator.ref);
     if (!target?.isConnected)
@@ -138,9 +280,86 @@ export function pageDocument(command: PageCommand): PageDocumentResult {
     if (matches.length !== 1)
       return fail("tab_not_ready", `Locator matches ${matches.length} visible elements; use a unique ref from page.snapshot.`);
     target = matches[0];
-  } else target = document.body;
-  if (!target || !visible(target))
+  } else if (command.at && command.operation === "locate")
+    target = deepHit(command.at.x, command.at.y) ?? undefined;
+  else target = document.body;
+  if (!target && command.at)
+    return fail("tab_not_ready", "Nothing is drawn at that point of the page. Take a new page.capture and choose the point again.");
+  // The element at a point is drawn there by definition, even when aria-hidden hides it from snapshots.
+  if (!target || !command.at && !visible(target))
     return fail("tab_not_ready", "The element is not visible. Take a new snapshot after the page is ready.");
+
+  if (command.operation === "locate") {
+    if (!(target instanceof HTMLElement || target instanceof SVGElement) || target.matches(":disabled") || target.getAttribute("aria-disabled") === "true")
+      return fail("tab_not_ready", "The element cannot be operated or is disabled.");
+    if (command.prepare === "focus" || command.prepare === "select") {
+      let focusTarget: Element = target;
+      const isEditableRole = ["textbox", "searchbox", "combobox", "spinbutton"].includes(role(target));
+      if (command.prepare === "select" && !(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLElement && target.isContentEditable) && isEditableRole) {
+        const inner = [...target.querySelectorAll('input, textarea, [contenteditable="true"], [contenteditable=""]')].filter(visible);
+        if (inner.length === 1)
+          focusTarget = inner[0];
+      }
+      (focusTarget as HTMLElement).focus();
+      let active: Element | null = document.activeElement;
+      while (active?.shadowRoot?.activeElement)
+        active = active.shadowRoot.activeElement;
+      if (!active || !within(target, active) && !within(active, target))
+        return fail("tab_not_ready", "The element does not take keyboard focus. Click it with page.input first, then type without a locator.");
+      if (command.prepare === "select") {
+        if (focusTarget instanceof HTMLInputElement || focusTarget instanceof HTMLTextAreaElement)
+          focusTarget.select();
+        else if (focusTarget instanceof HTMLElement && focusTarget.isContentEditable) {
+          const range = document.createRange();
+          range.selectNodeContents(focusTarget);
+          getSelection()?.removeAllRanges();
+          getSelection()?.addRange(range);
+        } else if (!isEditableRole)
+          return fail("tab_not_ready", "fill needs a text field or an editable element.");
+      }
+      return { ok: true, status: "focused", hidden: document.visibilityState === "hidden" };
+    } else if (command.prepare !== "pointer")
+      throw new Error("Unknown prepare step.");
+    const watch = (point: { x: number; y: number }): PageDocumentResult => {
+      const previous = pointerContext.__browserAgentPointer;
+      if (previous)
+        document.removeEventListener("mousemove", previous.listener, true);
+      const pointer: Pointer = { nonce: command.nonce!, target: target!, hit: null, listener: event => {
+        const origin = event.composedPath()[0];
+        if (event.isTrusted)
+          pointer.hit = origin instanceof Element ? origin : event.target as Element;
+      } };
+      pointerContext.__browserAgentPointer = pointer;
+      document.addEventListener("mousemove", pointer.listener, true);
+      setTimeout(() => document.removeEventListener("mousemove", pointer.listener, true), 10_000);
+      return { ok: true, status: "located", point, hidden: document.visibilityState === "hidden", url: location.href, target: describe(target!) };
+    };
+    // A point names no element: the element there is the target, and the page is not scrolled.
+    if (command.at)
+      return watch(command.at);
+    const inside = (rect: DOMRect) => rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight;
+    // Scroll only when needed: a scroll can close the menu that holds the element.
+    if (!inside(target.getBoundingClientRect()))
+      target.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+    const boxes = [...target.getClientRects()].map(rect => ({ left: Math.max(rect.left, 0), top: Math.max(rect.top, 0),
+      right: Math.min(rect.right, innerWidth), bottom: Math.min(rect.bottom, innerHeight) })).filter(box => box.right - box.left >= 1 && box.bottom - box.top >= 1);
+    if (!boxes.length)
+      return fail("tab_not_ready", "The element is outside the visible part of its page. Scroll it into view, then retry.");
+    const area = (box: { left: number; top: number; right: number; bottom: number }) => (box.right - box.left) * (box.bottom - box.top);
+    const box = boxes.reduce((best, item) => area(item) > area(best) ? item : best);
+    let covering: Element | null = null;
+    for (const [fx, fy] of [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.25], [0.5, 0.75]]) {
+      const x = box.left + (box.right - box.left) * fx;
+      const y = box.top + (box.bottom - box.top) * fy;
+      const hit = deepHit(x, y);
+      if (!within(target, hit)) {
+        covering ??= hit;
+        continue;
+      }
+      return watch({ x, y });
+    }
+    return fail("tab_not_ready", `${describe(covering)} covers ${describe(target)}. Close what covers it or scroll, then retry.`);
+  }
 
   if (command.operation === "read") {
     let content: string;
@@ -154,24 +373,9 @@ export function pageDocument(command: PageCommand): PageDocumentResult {
             element.removeAttribute(attribute.name);
       }
       content = clone.outerHTML;
-    } else if (command.format === "text" || command.format === undefined) {
-      const parts: string[] = [];
-      function read(root: Node): void {
-        for (const child of root.childNodes)
-          if (child.nodeType === Node.TEXT_NODE)
-            parts.push(child.textContent ?? "");
-          else if (child instanceof Element && !child.matches("script,style,noscript,iframe") && visible(child)) {
-            read(child);
-            if (child.shadowRoot)
-              read(child.shadowRoot);
-            parts.push(" ");
-          }
-      }
-      read(target);
-      if (target.shadowRoot)
-        read(target.shadowRoot);
-      content = normalize(parts.join(""));
-    } else throw new Error("Unknown read format.");
+    } else if (command.format === "text" || command.format === undefined)
+      content = visibleText(target);
+    else throw new Error("Unknown read format.");
     return { ok: true, content: content.slice(0, command.limit), truncated: content.length > command.limit };
   }
 

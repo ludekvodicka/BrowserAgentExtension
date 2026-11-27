@@ -1,13 +1,15 @@
 import { readFileSync, statSync, writeFileSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { basename, extname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isRecord, maxFileBytes, protocolVersion } from "../shared/protocol.ts";
-import type { ToolFile } from "../shared/protocol.ts";
+import type { ProfileInfo, ToolFile } from "../shared/protocol.ts";
 import { discoverProfiles, requestPipe } from "./pipeClient.ts";
 import { resolveProfile } from "./profileResolver.ts";
 import { registerHost, registrationPresent, registrationTargets } from "./registration.ts";
 
 const usage = "browser-agent register | list | call <profile> <tool> [--args <json-object>] [--file <path>]... [--out <file>] [--caller <name>]";
+const summarizeProfile = (profile: ProfileInfo) => ({ instanceId: profile.instanceId, label: profile.label, extensionVersion: profile.extensionVersion });
+const imageExtensions: Record<string, "image/jpeg" | "image/png"> = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png" };
 
 export async function runCli(argv: string[]): Promise<{ exitCode: number; output: unknown }> {
   const [command, selector, toolId, ...options] = argv;
@@ -91,15 +93,28 @@ export async function runCli(argv: string[]): Promise<{ exitCode: number; output
       const files: ToolFile[] = filePaths.map(path => ({ name: basename(path), data: readFileSync(path).toString("base64") }));
       const response = await requestPipe(pipe, { op: "call", protocolVersion, tool: toolId, caller, ...(args ? { args } : {}), ...(files.length ? { files } : {}) });
       if (!response.ok)
-        return { exitCode: 3, output: response };
+        return { exitCode: 3, output: { ...response, ...(response.profile ? { profile: summarizeProfile(response.profile) } : {}) } };
       if (!out && response.profile.tools.find(item => item.id === toolId)?.sensitive !== false)
         return { exitCode: 3, output: { ok: false, code: "output_required", message: "This tool now requires --out <file>. Its value was not printed." } };
+      const summary = summarizeProfile(response.profile);
       if (out) {
         const path = resolve(out);
+        const expectedMime = imageExtensions[extname(path).toLowerCase()];
+        if (expectedMime && isRecord(response.value) && typeof response.value.dataUrl === "string") {
+          const match = /^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(response.value.dataUrl);
+          if (!match)
+            return { exitCode: 3, output: { ok: false, code: "extension_error", message: "The tool returned an unreadable image data URL." } };
+          if (match[1] !== expectedMime)
+            return { exitCode: 3, output: { ok: false, code: "tool_args_invalid",
+              message: `The capture returned ${match[1]}, but --out ends with ${extname(path).toLowerCase()}. Pass format:${match[1] === "image/png" ? '"jpeg"' : '"png"'} or use a matching file extension.` } };
+          writeFileSync(path, Buffer.from(match[2], "base64"), { mode: 0o600 });
+          const metadata = Object.fromEntries(Object.entries(response.value).filter(([key]) => key !== "dataUrl"));
+          return { exitCode: 0, output: { ok: true, profile: summary, wrote: path, value: metadata } };
+        }
         writeFileSync(path, JSON.stringify(response.value, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
-        return { exitCode: 0, output: { ok: true, profile: response.profile, wrote: path } };
+        return { exitCode: 0, output: { ok: true, profile: summary, wrote: path } };
       }
-      return { exitCode: 0, output: response };
+      return { exitCode: 0, output: { ...response, profile: summary } };
     } else throw new Error("Unknown command.");
   } catch {
     return { exitCode: 3, output: { ok: false, code: "extension_error", message: "Operation failed. Check registration, the browser profile and any output directory, then try again." } };

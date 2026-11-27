@@ -25,4 +25,8 @@ export interface BrowserTool {
 }
 
 export type ToolSection = { id: string; title: string };
-export type ToolGroup = { section: string; id: string; title: string; panel?: string; permissionNote?: string; groupSwitch?: string };
+// One settings page switch that turns several tools of a group on or off together; note replaces the group's permissionNote.
+export type GroupSwitch = { id: string; title: string; tools: string[]; note?: string };
+export type ToolGroup = { section: string; id: string; title: string; panel?: string; permissionNote?: string; switches?: GroupSwitch[] };
+// Live state a tool group shows as plain text: facts in the popup, and one line per switch card keyed `<section>-<group>-<switch>`.
+export type LiveStatus = { facts: { label: string; value: string }[]; switches: Record<string, string> };

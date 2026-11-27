@@ -39,7 +39,7 @@ export function createDispatcher(state: ProfileState, log: RequestLog, tools: re
       if (!tool)
         return refuse("tool_unknown", "This tool is not installed. Update the extension or select a listed tool.");
       if (!current.enabledTools.includes(tool.id))
-        return refuse("tool_denied", `Enable ${tool.title} in this profile's Browser Agent popup.`);
+        return refuse("tool_denied", `Enable ${tool.title} in this profile's Browser Agent settings.`);
       try {
         const permitted = !tool.hosts.length || await permissions.contains({ origins: tool.hosts });
         // Permission lookup yields; honor a grant revoked before the tool starts.
@@ -47,9 +47,9 @@ export function createDispatcher(state: ProfileState, log: RequestLog, tools: re
         if (!current.agentAccess)
           return refuse("access_off", "Turn on Agent access in this profile's Browser Agent popup.");
         if (!current.enabledTools.includes(tool.id))
-          return refuse("tool_denied", `Enable ${tool.title} in this profile's Browser Agent popup.`);
+          return refuse("tool_denied", `Enable ${tool.title} in this profile's Browser Agent settings.`);
         if (!permitted)
-          return refuse("permission_missing", `Enable ${tool.title} again and allow its site permission in the popup.`);
+          return refuse("permission_missing", `Enable ${tool.title} again and allow its site permission in Browser Agent settings.`);
         if (request.files?.length && !tool.acceptsFiles)
           return refuse("tool_args_invalid", `${tool.title} takes no files; call it without --file.`);
         const denied = await tool.checkAccess?.(request.args);

@@ -1,4 +1,5 @@
 import type { ToolFailure } from "../browserTool.ts";
+import { openSettings } from "../../extensionPages.ts";
 
 export type SiteRequest = { origin: string; id: string; caller: string; requestedAt: number; expiresAt: number;
   status: "pending_approval" | "approved" | "denied" | "expired"; approving?: boolean };
@@ -144,14 +145,11 @@ export class SiteAccess {
 
 export const siteAccess = new SiteAccess();
 
-export async function openApproval(): Promise<void> {
+// section is the settings page section of the request, shown when the browser cannot open the popup by itself.
+export async function openApproval(section: string): Promise<void> {
   try {
     await chrome.action.openPopup();
   } catch {
-    const url = chrome.runtime.getURL("approval.html");
-    const existing = (await chrome.tabs.query({})).find(tab => tab.url === url);
-    if (existing?.id !== undefined)
-      await chrome.tabs.update(existing.id, { active: true });
-    else await chrome.tabs.create({ url, active: true });
+    await openSettings(section);
   }
 }

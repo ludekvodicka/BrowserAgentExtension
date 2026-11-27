@@ -148,17 +148,17 @@ it("refuses debug calls through the dispatcher until the user approves", async (
 });
 
 it("shows the reason with time-limited approval buttons, then the active grant with Stop now", async () => {
-  const dom = new JSDOM(`<nav><button data-tab="group-debug-console"></button></nav><div id="panel"></div><p id="message"></p>`);
+  const dom = new JSDOM(`<div id="panel"></div><p id="message"></p>`);
   const send = vi.fn(async (message: Record<string, unknown>) => debugAccessMessage(message));
   const runtime = { sendMessage: send } as unknown as typeof chrome.runtime;
-  const selected = vi.fn();
-  dom.window.document.querySelector("button")!.addEventListener("click", selected);
   await request();
   const panel = dom.window.document.getElementById("panel")!;
-  await mountDebugAccess(dom.window.document, panel, runtime);
+  const rendered = vi.fn();
+  await mountDebugAccess(dom.window.document, panel, runtime, "settings", rendered);
   expect(panel.textContent).toContain("claude wants to debug this extension");
   expect(panel.textContent).toContain("Reason: Find why the Meet tab is missing");
-  expect(selected).toHaveBeenCalled();
+  expect(panel.querySelectorAll("[data-pending=debug]")).toHaveLength(1);
+  expect(rendered).toHaveBeenCalled();
   const buttons = [...panel.querySelectorAll("button")].map(button => button.textContent);
   expect(buttons).toEqual(["Approve for 10 minutes", "Approve for 1 hour", "Deny"]);
   panel.querySelector("button")!.click();
@@ -167,4 +167,23 @@ it("shows the reason with time-limited approval buttons, then the active grant w
   panel.querySelector("button")!.click();
   await vi.waitFor(() => expect(panel.textContent).toContain("Debug access is off."));
   dom.window.close();
+});
+
+it("popup part shows only a pending debug request with its approval buttons, and nothing otherwise", async () => {
+  const dom = new JSDOM(`<div id="panel"></div><p id="message"></p>`);
+  const runtime = { sendMessage: vi.fn(async (message: Record<string, unknown>) => debugAccessMessage(message)) } as unknown as typeof chrome.runtime;
+  const panel = dom.window.document.getElementById("panel")!;
+  await mountDebugAccess(dom.window.document, panel, runtime, "waiting");
+  expect(panel.childElementCount).toBe(0);
+  dom.window.close();
+  const second = new JSDOM(`<div id="panel"></div><p id="message"></p>`);
+  await request();
+  const pending = second.window.document.getElementById("panel")!;
+  await mountDebugAccess(second.window.document, pending, runtime, "waiting");
+  expect(pending.querySelectorAll("[data-pending=debug]")).toHaveLength(1);
+  expect(pending.textContent).toContain("claude: Find why the Meet tab is missing");
+  expect([...pending.querySelectorAll("button")].map(button => button.textContent)).toEqual(["Approve for 10 minutes", "Approve for 1 hour", "Deny"]);
+  pending.querySelector("button")!.click();
+  await vi.waitFor(() => expect(pending.childElementCount).toBe(0));
+  second.window.close();
 });

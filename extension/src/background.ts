@@ -4,12 +4,15 @@ import { Grants } from "./grants.ts";
 import { PageScripts } from "./pageScripts.ts";
 import { ProfileState } from "./profileState.ts";
 import { RequestLog } from "./requestLog.ts";
-import { tools, sections, groups } from "./tools/toolRegistry.ts";
+import { tools, sections, groups, statusSources } from "./tools/toolRegistry.ts";
 import { siteAccess, SiteCapacityError } from "./tools/page/siteAccess.ts";
 import { siteAccessMessage } from "./siteAccessMessages.ts";
 import { debugAccessMessage } from "./debugAccessMessages.ts";
 import { debugAccess } from "./tools/debug/debugAccess.ts";
 import { forgetPageTab } from "./tools/page/pageTools.ts";
+import { debuggerSessions } from "./tools/page/debuggerSessions.ts";
+import { fromExtensionPage } from "./extensionPages.ts";
+import type { StatusData } from "./pageData.ts";
 
 const state = new ProfileState(chrome.storage.local);
 const log = new RequestLog(chrome.storage.local);
@@ -18,7 +21,7 @@ const describe = async () => describeProfile(await state.read(), tools, version)
 const dispatch = createDispatcher(state, log, tools, chrome.permissions, chrome.action, version);
 const connection = new NativeConnection(chrome.runtime, chrome.alarms, describe, dispatch);
 chrome.runtime.onMessage.addListener((request, sender, reply) => {
-  if (sender.id !== chrome.runtime.id || !["popup.html", "approval.html"].some(page => sender.url === chrome.runtime.getURL(page)))
+  if (!fromExtensionPage(sender, chrome.runtime))
     return false;
   if (request?.op === "site-access") {
     void siteAccessMessage(request).then(reply).catch(error => reply({ error: error instanceof SiteCapacityError
@@ -27,7 +30,7 @@ chrome.runtime.onMessage.addListener((request, sender, reply) => {
   } else if (request?.op === "debug-access") {
     void debugAccessMessage(request).then(reply).catch(error => reply({ error: error instanceof Error ? error.message : "Cannot update debug access." }));
     return true;
-  } else if (request?.op === "popup") {
+  } else if (request?.op === "page-data") {
     const previous = connection.getStatus();
     connection.connect();
     void Promise.all([describe(), log.read(), chrome.action.setBadgeText({ text: "" })])
@@ -36,8 +39,13 @@ chrome.runtime.onMessage.addListener((request, sender, reply) => {
       .catch(() => reply({ error: "Cannot read profile settings." }));
     return true;
   } else if (request?.op === "status") {
-    reply(connection.getStatus());
-    return false;
+    void Promise.all(statusSources.map(source => source())).then(parts => reply({ connection: connection.getStatus(),
+      facts: parts.flatMap(part => part.facts), switches: Object.assign({}, ...parts.map(part => part.switches)) } satisfies StatusData))
+      .catch(() => reply({ error: "Cannot read the status." }));
+    return true;
+  } else if (request?.op === "clear-log") {
+    void log.clear().then(() => reply({ ok: true })).catch(() => reply({ error: "Cannot clear the request log." }));
+    return true;
   } else return false;
 });
 const grants = new Grants(state, tools, chrome.permissions);
@@ -51,7 +59,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
 void grants.completePending().then(() => pageScripts.sync());
 void siteAccess.completeApprovals();
 chrome.alarms.onAlarm.addListener(() => void siteAccess.badge().then(() => debugAccess.badge()));
-chrome.tabs.onRemoved.addListener(forgetPageTab);
+chrome.tabs.onRemoved.addListener(tabId => { forgetPageTab(tabId); debuggerSessions.forget(tabId); });
+chrome.debugger.onDetach.addListener((source, reason) => debuggerSessions.detached(source, reason));
+chrome.debugger.onEvent.addListener((source, method, params) => debuggerSessions.event(source, method, params));
 chrome.runtime.onStartup.addListener(() => connection.connect());
 chrome.runtime.onInstalled.addListener(() => connection.connect());
 connection.start();

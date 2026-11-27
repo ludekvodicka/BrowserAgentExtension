@@ -17,7 +17,7 @@ export const debugRequestAccess: BrowserTool = {
       return invalid("Supply reason (1 to 500 characters) that tells the user why debug access is needed; optional retry:true after a denial or expiry.");
     const { status, created } = await debugAccess.request(context?.caller ?? "agent", args.reason.trim(), args.retry === true);
     if (created)
-      void openApproval().catch(() => {});
+      void openApproval("debug-console").catch(() => {});
     return { ok: true, value: status };
   },
 };

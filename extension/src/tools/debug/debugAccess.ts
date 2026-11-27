@@ -51,7 +51,7 @@ export class DebugAccess {
   async check(): Promise<ToolFailure | void> {
     if (!(await this.read()).grant)
       return { ok: false, code: "permission_missing",
-        message: "Debug access is not approved or has ended. Call debug.requestAccess with a reason and wait for the user to approve it in the Debug tab." };
+        message: "Debug access is not approved or has ended. Call debug.requestAccess with a reason and wait for the user to approve it in the Browser Agent popup." };
   }
 
   // Returns the current status and whether this call created a new request.

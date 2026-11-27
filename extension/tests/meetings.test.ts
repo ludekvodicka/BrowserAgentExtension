@@ -3,7 +3,7 @@ import { JSDOM } from "jsdom";
 import { afterEach, expect, it, vi } from "vitest";
 import { protocolVersion } from "../../shared/protocol.ts";
 import { createDispatcher, describeProfile } from "../src/dispatcher.ts";
-import { mountPopup } from "../src/popup.ts";
+import { mountSettings } from "../src/options.ts";
 import { ProfileState } from "../src/profileState.ts";
 import { RequestLog } from "../src/requestLog.ts";
 import { groups, sections, tools } from "../src/tools/toolRegistry.ts";
@@ -93,14 +93,15 @@ it("integrates registry, permission gate, tabs query and quiet logs for all meet
   expect((await log.read()).map(row => row.outcome)).toEqual(["tool_denied"]);
   expect(query).toHaveBeenCalledTimes(3);
 
-  const dom = new JSDOM(readFileSync(new URL("../popup.html", import.meta.url), "utf8"));
+  const dom = new JSDOM(readFileSync(new URL("../options.html", import.meta.url), "utf8"), { url: "https://settings.test/options.html" });
   try {
-    const popup = { profile: describeProfile(await state.read(), tools, "0.1.0"), sections, groups,
-      connection: { state: "connected", error: null }, log: await log.read() };
-    await mountPopup(dom.window.document, { sendMessage: vi.fn(async () => popup) }, storage,
+    const page = { profile: describeProfile(await state.read(), tools, "0.1.0"), sections, groups,
+      connection: { state: "connected", error: "" }, log: await log.read() };
+    const status = { connection: page.connection, facts: [], switches: {} };
+    await mountSettings(dom.window.document, { sendMessage: vi.fn(async request => request.op === "status" ? status : page) }, storage, { addListener: vi.fn() },
       { contains: permissions.contains, request: vi.fn(), remove: vi.fn() }, "register", { siteAccess: async () => {}, debugAccess: async () => {} });
-    expect(dom.window.document.querySelector('[data-tab="group-meetings-web"]')?.textContent).toBe("Meetings");
-    expect(dom.window.document.querySelectorAll('#tab-group-meetings-web [data-tool]')).toHaveLength(3);
+    expect(dom.window.document.querySelector('a[href="#meetings-web"] .name')?.textContent).toBe("Meetings");
+    expect(dom.window.document.querySelectorAll('#section-meetings-web [data-tool]')).toHaveLength(3);
   } finally {
     dom.window.close();
   }

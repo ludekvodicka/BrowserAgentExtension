@@ -28,10 +28,11 @@ Reasons:
   Enabling a tool requests its `optional_host_permissions`, so the browser enforces the allowlist too.
   Turning agent access off keeps the enabled tools stored and refuses later requests.
 - **Credentials:** a tool marked `sensitive` returns its value only into a file named by `--out`. The
-  request log (last 20 entries, shown in the popup) holds time, tool, caller and outcome, never values.
+  request log (last 200 entries; the popup shows 5, the settings page all) holds time, tool, caller and
+  outcome, never values.
   A tool's optional `quiet: true` suppresses successful log entries only. Gate refusals, execution
   failures and oversized results remain logged. The dispatcher knows only that property, never tool
-  identities. A refused request sets the `!` badge until the popup opens.
+  identities. A refused request sets the `!` badge until the popup or the settings page opens.
 - **Versions:** the hello and every request carry `protocolVersion: 4`; older peers and any other
   mismatch are refused before a tool runs. The CLI accepts tool arguments as a JSON object in `--args`.
 - **Files:** `--file <path>` (up to 20, at most 25 MB together, Gmail's attachment limit) puts each
@@ -57,7 +58,7 @@ Reasons:
   host answers is never unlinked. Both cases retry after 500 ms, up to five times, then `pipe_busy`.
   Until the profile reopens, discovery reports a stale file as disconnected.
 - **Meeting tabs:** the `meetings` section and `web` group both have the title `Meetings`, so the
-  registry produces one popup tab with three independently enabled tools. Each queries only its
+  registry produces one settings page section with three independently enabled tools. Each queries only its
   granted hosts with `chrome.tabs.query({ url: hosts })`, then applies the pure URL rules below.
   They are non-sensitive, quiet tools with no page script or file input. No meeting watch, alarm,
   content script or timer is installed; clients choose when to ask. The existing native-port
@@ -189,6 +190,12 @@ Reasons:
   already closed returns `tab_missing`. Session storage clears with the browser session, as do tab
   IDs. Decision: agents clean up their own tabs without Debug access, and cannot close the user's
   work. The Gmail draft compose tab is not recorded, because the user reviews and sends that draft.
+- **Reload the extension:** `browser.extension.reload` (section Browser, group Extension, own switch)
+  answers `{status: "reloading", version}` and calls `chrome.runtime.reload()` 500 ms later, after
+  the answer has left through the native port. The reload reconnects the port and keeps every
+  profile's label, grants and switches. Decision: an agent that rebuilt `dist/extension` needed the
+  user to press Reload on `brave://extensions`, a browser page no extension can script; the extension
+  reloading itself does the same with one switch. It changes no page and reads nothing.
 
 ## Entry points
 
@@ -210,22 +217,26 @@ Reasons:
 | Gmail reply, compose filling and attaching | `extension/src/tools/appdata/gmail/gmailReply.ts`, `gmailComposePage.ts`, `fillCompose` in `gmailTabs.ts` |
 | File chunks (host send, extension join) | `host/src/host.rs`, `extension/src/connection.ts` |
 | Open a tab | `extension/src/tools/browser/tabs/tabsOpen.ts` |
+| Reload the extension | `extension/src/tools/browser/extension/extensionReload.ts` |
 | Close an agent tab, record of agent tabs | `extension/src/tools/browser/tabs/tabsClose.ts`, `extension/src/tools/browser/tabs/agentTabs.ts` |
 | Debug access store, tools, approval panel and messages | `extension/src/tools/debug/debugAccess.ts`, `extension/src/tools/debug/debugTools.ts`, `extension/src/debugAccessPanel.ts`, `extension/src/debugAccessMessages.ts` |
 | Page tools, argument validation and frame routing | `extension/src/tools/page/pageTools.ts` |
 | DOM snapshots, locators and actions | `extension/src/tools/page/pageDocument.ts` |
+| Trusted input and capture through the debugger | `extension/src/tools/page/trustedTools.ts`, see [Trusted input](trusted-input.md) |
 | Exact-origin approvals | `extension/src/tools/page/siteAccess.ts` |
-| Site approval UI and trusted extension messages | `extension/src/siteAccessPanel.ts`, `extension/src/siteAccessMessages.ts`, `extension/src/approval.ts` |
+| Site approval UI and trusted extension messages | `extension/src/siteAccessPanel.ts`, `extension/src/siteAccessMessages.ts`, `extension/src/extensionPages.ts` |
+| Popup and settings page ([Settings page](settings-page.md)) | `extension/src/popup.ts`, `extension/src/options.ts`, `extension/popup.html`, `extension/options.html` |
 | Icon (rendered to PNG by the build) | `extension/icon.svg`, `scripts/build.mjs` |
 | CLI and registration | `cli/browserAgent.ts`, `cli/registration.ts` |
 | Profile discovery and JSON line client | `cli/pipeClient.ts` |
 - **Debug access:** `debug.requestAccess` takes a `reason` (1 to 500 characters) and stores one pending
   request with the caller, which expires after ten minutes. Only a new request opens the approval UI
-  (the popup, else `approval.html`) and sets the badge `D`; a later call returns the current status
+  (the popup, else the settings page at `#debug-console`) and sets the badge `D`; a later call returns the current status
   without opening it again, so an agent polls with the same tool. `D` never replaces another badge.
-  The popup's **Debug** tab shows the caller and reason with **Approve for 10 minutes**,
-  **Approve for 1 hour** and **Deny**; an active grant shows its end time and **Stop now**. Approval
-  messages are accepted only from the popup and approval page, as for site access. `debug.chrome`
+  The popup's **Waiting for you** card and the settings page's **Debug** section show the caller and
+  reason with **Approve for 10 minutes**, **Approve for 1 hour** and **Deny**; the settings page shows
+  an active grant with its end time and **Stop now**. Approval messages are accepted only from the
+  popup and the settings page, as for site access. `debug.chrome`
   then calls `chrome.<namespace>.<method>` with `args`, an array of at most 10 JSON values, in the
   service worker, and returns `{api, result}` with the JSON form of the result. Its `checkAccess`
   refuses with `permission_missing` when no grant is active, so the grant ends without a timer.
@@ -244,30 +255,37 @@ Reasons:
   chose CDP over `chrome.userScripts`, so page code runs only under the visible, time-limited debug
   approval; it needs the `debugger` permission, and Chrome shows its "is debugging this browser" bar
   while attached. Page code reads anything the signed-in user can, so the tool is sensitive and its
-  value goes only to the CLI's `--out` file. Page control below still uses no debugger.
+  value goes only to the CLI's `--out` file. Page control uses the debugger only for its trusted tools below.
 
 ## Page control
 
-Page control uses DOM scripting through `chrome.scripting`, with no CDP; only `debug.evaluate` above uses the debugger.
-The registry adds `page.tabs`, `page.requestAccess`, `page.accessStatus`, `page.snapshot`, `page.act`,
-`page.read` and `page.screenshot`. All retain the master switch, per-tool grants and request log.
-The popup shows one switch for them: the group's `groupSwitch` title makes `renderTools` draw a
-single checkbox, and `Grants.setGroupEnabled` writes all the group's tool IDs in one update. The
+Page control uses DOM scripting through `chrome.scripting`. The registry adds `page.tabs`,
+`page.requestAccess`, `page.accessStatus`, `page.snapshot`, `page.act`, `page.read`, `page.waitFor`
+and `page.screenshot`, and the trusted tools `page.input` and `page.capture`, which send real input and
+capture through `chrome.debugger` ([Trusted input](trusted-input.md)). All retain the master switch,
+per-tool grants and request log. The settings page shows two switch cards for them: each entry of the
+group's `switches` makes `renderSwitchCard` draw one checkbox for its tools, and `Grants.setGroupEnabled` writes
+those tool IDs in one update. The
 dispatcher still checks each tool ID, so stored state and older profiles stay valid; a profile with
 only some page tools on shows the switch as indeterminate until it is toggled. A group switch has no
 site prompt, so `setGroupEnabled` refuses tools with host permissions.
 The wire protocol and Rust host are unchanged. Request polling returns immediately within the
-existing 15-second deadline. Screenshots use the existing sensitive-tool output path: JSON in the
-CLI's `--out` file, never an image value on stdout.
+existing 15-second deadline; `page.waitFor` polls inside the extension up to 12,000 ms (250 ms steps).
+Screenshots use the existing sensitive-tool output path: JSON or decoded binary image (for
+`.jpg`/`.jpeg`/`.png` paths) in the CLI's `--out` file, never an image value on stdout. On `call`,
+the CLI trims `profile` to `{instanceId, label, extensionVersion}` while `list` prints full `tools`.
 
 The generic `BrowserTool.checkAccess` contract lets each tool validate a request-specific site.
 The dispatcher invokes it without importing page implementations, then rereads profile access.
 Page execution repeats the exact-origin and browser-permission check, and injected code checks its
 own origin before reading or acting. Snapshot refs include a generation, frame ID and element ID;
-background state binds them to Chrome document IDs, and the isolated-world map binds them to actual
-elements. A new snapshot, changed URL, replacement document or detached element refuses an old ref.
+background state keeps the last 4 snapshot generations per tab on the same URL (bound to Chrome
+document IDs), and the isolated-world map keeps those 4 generations bound to actual elements. A
+changed URL, replacement document, detached element or evicted generation refuses an old ref.
 Closed tabs release background snapshot state. CSS and role/name locators must match exactly one
-visible element. Snapshot limits apply across frames, and read output has a separate character cap.
+visible element. Snapshot limits (up to 1,000) apply across frames with optional `frameId`, `role`,
+`query`, `selector` filters, ARIA states (`expanded`, `pressed`, `selected`), `placeholder` and
+optional `rect`; read output has a separate character cap.
 
 Snapshot scripts traverse open shadow roots and browser-accessible frames. Cross-origin frames
 must have both an explicit page grant and Chrome host permission. Inherited-origin blank and
@@ -280,7 +298,7 @@ marks the snapshot truncated and refuses fallback locators whose uniqueness cann
 Input and textarea writes use native value
 setters plus input/change events. Contenteditable writes use `execCommand("insertText")`, allowing
 editors to update their own models. Synthetic keyboard/pointer events remain untrusted; applications
-that require real input may refuse them, and CSS hover is not emulated. Gmail is one: a synthetic
+that require real input refuse them (`page.input` serves those), and CSS hover is not emulated. Gmail is one: a synthetic
 `press Enter` in its search field does not submit the search (click the search button), and a
 click on an attachment's download button answers `acted` but starts no download; save attachments
 with `appdata.gmail.attachments` and the conversation's `tabId` instead. For the same reason a
@@ -301,9 +319,10 @@ an explicit retry. The badge is `?` while a request is pending. Approval UI firs
 The permission-added event or background restart finishes that intent if the popup closed during
 Chrome's prompt. Host permission alone never promotes a request. Denial and expiry prevent late
 permission events granting it. Approval messages are accepted only from this extension's popup
-and approval page, never from a content script or a native tool. The popup custom panel is injected
-by `popupMain.ts` through group metadata; generic popup rendering knows no page tool implementation.
-Denied and expired records remain removable in Previous requests. A 100-site cap includes all
+and settings page, never from a content script or a native tool. The custom panel is injected by
+`popupMain.ts` and `optionsMain.ts` through group metadata; the generic popup and settings page know
+no page tool implementation. Denied and expired records remain removable in the settings page's site
+table. A 100-site cap includes all
 statuses; exceeding it returns an actionable refusal instead of an internal error.
 
 Optional host declarations allow HTTP and HTTPS, but the UI requests only one host pattern.
@@ -414,7 +433,7 @@ not part of profile metadata. Check protocolVersion before accepting a profile o
 tools. Handle a mismatch independently for each profile, since profiles may have different builds.
 
 ```json
-{"ok":false,"code":"tool_denied","message":"work: Enable Google Meet: list meeting tabs in this profile's Browser Agent popup."}
+{"ok":false,"code":"tool_denied","message":"work: Enable Google Meet: list meeting tabs in this profile's Browser Agent settings."}
 ```
 
 Requests are capped at 36 MiB; argument envelopes must fit below 1 MiB and decoded files at
@@ -465,6 +484,6 @@ the client response envelope. A client must not enable tools or grant host acces
 - **An answered client closes the connection.** The host writes the answer line and then waits up to
   two seconds for the client to close: closing a Windows named pipe at once can discard an answer the
   client has not read.
-- **No per-action approval prompt** and no audit file beyond the popup log. Page control asks once
+- **No per-action approval prompt** and no audit file beyond the request log. Page control asks once
   per exact origin; per-action consent or historical auditing would need a different mechanism.
 - **Only running profiles are listed.** Listing profiles whose browser is closed would need a broker.

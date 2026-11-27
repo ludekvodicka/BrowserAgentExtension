@@ -2,98 +2,107 @@ import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { afterEach, expect, it, vi } from "vitest";
 import { mountPopup } from "../src/popup.ts";
-import type { PopupData } from "../src/popup.ts";
+import type { PageData, PanelMount, StatusData } from "../src/pageData.ts";
 
 const windows: JSDOM[] = [];
 afterEach(() => windows.splice(0).forEach(dom => dom.window.close()));
 
-async function setup() {
+async function setup(options: { panels?: Record<string, PanelMount>; saved?: Record<string, unknown>; log?: PageData["log"] } = {}) {
   const dom = new JSDOM(readFileSync(new URL("../popup.html", import.meta.url), "utf8"));
   windows.push(dom);
   const document = dom.window.document;
-  const profile = { instanceId: "00000000-0000-4000-8000-000000000000", label: null, agentAccess: false, extensionVersion: "0.1.0", protocolVersion: 1,
-    tools: ["first", "second"].map(id => ({ id, title: `${id} tool`, section: id, group: "group", hosts: ["https://example.com/*"], enabled: false, sensitive: true })) };
-  const data: PopupData = { profile, sections: [{ id: "first", title: "First section" }, { id: "second", title: "Second section" }],
-    groups: [{ section: "first", id: "group", title: "First group" }, { section: "second", id: "group", title: "Second group" }],
+  const profile = { instanceId: "00000000-0000-4000-8000-000000000000", label: "work", agentAccess: true, extensionVersion: "0.1.0", protocolVersion: 1,
+    tools: ["first", "second", "third"].map((id, index) => ({ id, title: `${id} tool`, section: "page", group: "control", hosts: [], enabled: index < 2, sensitive: false })) };
+  const data: PageData = { profile, sections: [{ id: "page", title: "Page control" }, { id: "debug", title: "Debug" }],
+    groups: [{ section: "page", id: "control", title: "Page control", panel: "siteAccess" }, { section: "debug", id: "console", title: "Debug", panel: "debugAccess" }],
     connection: { state: "disconnected", error: "Specified native messaging host not found." },
-    log: [{ at: "2026-01-01", tool: "first", caller: "cli", outcome: "tool_denied" }] };
-  const saved: Record<string, unknown> = { instanceId: profile.instanceId };
+    log: options.log ?? Array.from({ length: 7 }, (_, index) => ({ at: `2026-01-01T10:00:0${index}Z`, tool: `tool.${index}`, caller: "cli", outcome: index === 6 ? "tool_denied" : "ok" })) };
+  const status: StatusData = { connection: data.connection, facts: [{ label: "Approved sites", value: "4" }, { label: "Debugger", value: "Attached to 1 tab · detaches in 12 s" }],
+    switches: { "page-control-trusted": "Debugger: attached" } };
+  const saved: Record<string, unknown> = { instanceId: profile.instanceId, ...options.saved };
   const storage = { get: vi.fn(async () => structuredClone(saved)), set: vi.fn(async (value: Record<string, unknown>) => { Object.assign(saved, value); }) };
-  const runtime = { sendMessage: vi.fn(async request => request.op === "status" ? data.connection : data) } as unknown as Pick<typeof chrome.runtime, "sendMessage">;
-  const permissions = { request: vi.fn(async () => false), remove: vi.fn(async () => true), contains: vi.fn(async () => false) };
-  await mountPopup(document, runtime, storage, permissions, "node /fixture/cli/browserAgent.ts register");
-  return { dom, document, saved, permissions };
+  const runtime = { sendMessage: vi.fn(async request => request.op === "status" ? status : data) } as unknown as Pick<typeof chrome.runtime, "sendMessage">;
+  const openSettings = vi.fn(async () => {});
+  const panels = options.panels ?? { siteAccess: async () => {}, debugAccess: async () => {} };
+  await mountPopup(document, runtime, storage, "node /fixture/cli/browserAgent.ts register", openSettings, panels);
+  return { dom, document, saved, runtime, openSettings };
 }
 
-it("renders one tab per tool group from registry metadata between Overview and Access", async () => {
+it("has no tab bar and no tool settings: only state, Agent access, facts, recent requests and two buttons", async () => {
   const { document } = await setup();
-  expect([...document.querySelectorAll("#tabs [role=tab]")].map(node => node.textContent))
-    .toEqual(["Overview", "First group", "Second group", "Access", "Requests"]);
-  expect(document.querySelectorAll("[data-tool]")).toHaveLength(2);
-  expect(document.getElementById("tab-group-first-group")!.textContent).toContain("first tool");
-  expect(document.getElementById("error")!.textContent).toContain("host not found");
-  expect(document.getElementById("registration-command")!.textContent).toBe("node /fixture/cli/browserAgent.ts register");
-  expect(document.getElementById("requests")!.textContent).toContain("first · cli · tool_denied");
-});
-
-it("shows only the Overview panel first and switches panels by tab", async () => {
-  const { document } = await setup();
-  const visible = () => [...document.querySelectorAll<HTMLElement>("[role=tabpanel]")].filter(panel => !panel.hidden).map(panel => panel.id);
-  expect(visible()).toEqual(["tab-overview"]);
-  document.querySelector<HTMLButtonElement>('[data-tab="requests"]')!.click();
-  expect(visible()).toEqual(["tab-requests"]);
-  expect(document.querySelector('[data-tab="requests"]')!.getAttribute("aria-selected")).toBe("true");
-  document.querySelector<HTMLButtonElement>('[data-tab="group-second-group"]')!.click();
-  expect(visible()).toEqual(["tab-group-second-group"]);
-});
-
-it("summarizes connection, access, enabled tools and recent requests on Overview", async () => {
-  const { document } = await setup();
+  expect(document.querySelector("[role=tab], [role=tablist], nav")).toBeNull();
+  expect(document.querySelectorAll("[data-tool], [data-switch]")).toHaveLength(0);
+  expect(document.getElementById("header-label")!.textContent).toBe("work");
   expect(document.getElementById("header-text")!.textContent).toBe("Not connected");
-  expect(document.getElementById("summary-label")!.textContent).toContain("No label");
-  expect(document.getElementById("summary-access")!.textContent).toBe("Off");
-  expect(document.getElementById("summary-tools")!.textContent).toBe("None of 2");
-  expect(document.getElementById("summary-last")!.textContent).toContain("first · tool_denied");
-  expect(document.getElementById("summary-recent")!.textContent).toBe("0 ok, 1 refused (last 1)");
+  expect(document.getElementById("error")!.textContent).toContain("host not found");
+  expect(document.getElementById("registration")!.hidden).toBe(false);
+  expect(document.getElementById("registration-command")!.textContent).toBe("node /fixture/cli/browserAgent.ts register");
+  expect((document.getElementById("agent-access") as HTMLInputElement).checked).toBe(true);
+  expect([...document.querySelectorAll("#facts dt, #facts dd")].map(node => node.textContent))
+    .toEqual(["Enabled tools", "2 of 3", "Approved sites", "4", "Debugger", "Attached to 1 tab · detaches in 12 s"]);
+  expect([...document.querySelectorAll("button")].map(button => button.textContent)).toEqual(["Open full log", "Settings ↗"]);
 });
 
-it("saves a trimmed label and reflects a refused permission as disabled", async () => {
-  const { document, dom, saved, permissions } = await setup();
-  const label = document.getElementById("profile-label") as HTMLInputElement;
-  label.value = " work ";
-  document.getElementById("label-form")!.dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
-  await vi.waitFor(() => expect(saved.label).toBe("work"));
-  const toggle = document.querySelector<HTMLInputElement>("[data-tool]")!;
-  toggle.click();
-  expect(permissions.request).toHaveBeenCalledTimes(1);
-  await vi.waitFor(() => expect(toggle.checked).toBe(false));
-  expect(document.getElementById("message")!.textContent).toContain("declined");
+it("lists the newest 5 requests first and marks a refusal", async () => {
+  const { document } = await setup();
+  const rows = [...document.querySelectorAll("#requests li")];
+  expect(rows).toHaveLength(5);
+  expect(rows[0].textContent).toContain("tool.6 · cli");
+  expect(rows[0].querySelector(".refused")!.textContent).toBe("tool_denied");
+  expect(rows[4].textContent).toContain("tool.2 · cli");
+  const empty = await setup({ log: [] });
+  expect(empty.document.getElementById("requests")!.textContent).toBe("No requests yet.");
 });
 
-it("renders one switch for a group with groupSwitch and saves all its tools together", async () => {
-  const dom = new JSDOM(readFileSync(new URL("../popup.html", import.meta.url), "utf8"));
-  windows.push(dom);
-  const document = dom.window.document;
-  const tools = ["page.read", "page.act"].map((id, index) => ({ id, title: `${id} tool`, section: "page", group: "control", hosts: [], enabled: index === 0, sensitive: false }));
-  const data: PopupData = { profile: { instanceId: "00000000-0000-4000-8000-000000000000", label: null, agentAccess: true, extensionVersion: "0.1.0", protocolVersion: 1, tools },
-    sections: [{ id: "page", title: "Page control" }], groups: [{ section: "page", id: "control", title: "Page control", permissionNote: "Only on approved sites.", groupSwitch: "Allow page control" }],
-    connection: { state: "connected", error: "" }, log: [] };
-  const saved: Record<string, unknown> = { instanceId: data.profile.instanceId, enabledTools: ["page.read"] };
-  const storage = { get: vi.fn(async () => structuredClone(saved)), set: vi.fn(async (value: Record<string, unknown>) => { Object.assign(saved, value); }) };
-  const runtime = { sendMessage: vi.fn(async request => request.op === "status" ? data.connection : data) } as unknown as Pick<typeof chrome.runtime, "sendMessage">;
-  const permissions = { request: vi.fn(async () => true), remove: vi.fn(async () => true), contains: vi.fn(async () => true) };
-  await mountPopup(document, runtime, storage, permissions, "register");
-  expect(document.querySelectorAll("[data-tool]")).toHaveLength(0);
-  const toggle = document.querySelector<HTMLInputElement>("[data-group=control]")!;
-  expect(toggle.checked).toBe(false);
-  expect(toggle.indeterminate).toBe(true);
-  expect(document.getElementById("tab-group-page-control")!.textContent).toContain("Includes: page.read tool, page.act tool.");
-  toggle.click();
-  await vi.waitFor(() => expect(saved.enabledTools).toEqual(["page.read", "page.act"]));
-  await vi.waitFor(() => expect(toggle.disabled).toBe(false));
-  expect(toggle.checked).toBe(true);
-  expect(document.getElementById("summary-tools")!.textContent).toContain("2 of 2");
-  toggle.click();
-  await vi.waitFor(() => expect(saved.enabledTools).toEqual([]));
-  expect(permissions.request).not.toHaveBeenCalled();
+it("saves Agent access from the popup", async () => {
+  const { document, saved } = await setup();
+  const access = document.getElementById("agent-access") as HTMLInputElement;
+  access.click();
+  await vi.waitFor(() => expect(saved.agentAccess).toBe(false));
+  await vi.waitFor(() => expect(document.getElementById("message")!.textContent).toBe("Agent access is off."));
+});
+
+it("opens the settings page at the log, and at the last used section", async () => {
+  const { document, openSettings } = await setup({ saved: { settingsSection: "page-control" } });
+  document.getElementById("open-log")!.click();
+  expect(openSettings).toHaveBeenLastCalledWith("log");
+  document.getElementById("open-settings")!.click();
+  await vi.waitFor(() => expect(openSettings).toHaveBeenLastCalledWith("page-control"));
+  const first = await setup();
+  first.document.getElementById("open-settings")!.click();
+  await vi.waitFor(() => expect(first.openSettings).toHaveBeenLastCalledWith("profile"));
+});
+
+it("shows the Waiting card only while a panel renders a row, and counts the pending ones", async () => {
+  let site: (rows: string[]) => void = () => {};
+  const panels: Record<string, PanelMount> = {
+    siteAccess: async (container, onRender) => {
+      site = rows => {
+        container.innerHTML = rows.join("");
+        onRender();
+      };
+    },
+    debugAccess: async (container, onRender) => {
+      container.innerHTML = '<div class="waiting-row" data-pending="debug">Debug access</div>';
+      onRender();
+    },
+  };
+  const { document } = await setup({ panels });
+  const waiting = document.getElementById("waiting")!;
+  const title = document.getElementById("waiting-title")!;
+  expect(waiting.hidden).toBe(false);
+  expect(title.textContent).toBe("Waiting for you · 1");
+  expect([...document.querySelectorAll("#waiting-panels > [data-panel]")].map(node => (node as HTMLElement).dataset.panel)).toEqual(["page-control", "debug-console"]);
+  site(['<div class="waiting-row" data-pending="site">Site access</div>']);
+  expect(title.textContent).toBe("Waiting for you · 2");
+  document.querySelector("[data-panel=debug-console]")!.replaceChildren();
+  site(['<div class="waiting-row">This tab</div>']);
+  expect(waiting.hidden).toBe(false);
+  expect(title.hidden).toBe(true);
+  site([]);
+  expect(waiting.hidden).toBe(true);
+});
+
+it("refuses a tool group panel that no renderer was registered for", async () => {
+  await expect(setup({ panels: { siteAccess: async () => {} } })).rejects.toThrow("No renderer registered");
 });

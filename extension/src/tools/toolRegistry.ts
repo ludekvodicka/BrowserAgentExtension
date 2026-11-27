@@ -1,4 +1,4 @@
-import type { BrowserTool, ToolGroup, ToolSection } from "./browserTool.ts";
+import type { BrowserTool, LiveStatus, ToolGroup, ToolSection } from "./browserTool.ts";
 import { slackCookies } from "./appdata/slack/slackCookies.ts";
 import { slackApi } from "./appdata/slack/slackApi.ts";
 import { outlookMail } from "./appdata/outlook/outlookMail.ts";
@@ -9,14 +9,21 @@ import { gmailReply } from "./appdata/gmail/gmailReply.ts";
 import { gmailSearch } from "./appdata/gmail/gmailSearch.ts";
 import { tabsOpen } from "./browser/tabs/tabsOpen.ts";
 import { tabsClose } from "./browser/tabs/tabsClose.ts";
+import { extensionReload } from "./browser/extension/extensionReload.ts";
 import { googleMeet, zoom, teams } from "./meetings/web/meetingTools.ts";
 import { pageTools } from "./page/pageTools.ts";
+import { trustedPageTools } from "./page/trustedTools.ts";
 import { debugTools } from "./debug/debugTools.ts";
+import { pageStatus } from "./page/pageStatus.ts";
 
 export const sections: ToolSection[] = [{ id: "appdata", title: "App data" }, { id: "browser", title: "Browser" }, { id: "meetings", title: "Meetings" }, { id: "page", title: "Page control" }, { id: "debug", title: "Debug" }];
 export const groups: ToolGroup[] = [{ section: "appdata", id: "slack", title: "Slack" }, { section: "appdata", id: "outlook", title: "Outlook" },
-  { section: "appdata", id: "gmail", title: "Gmail" }, { section: "browser", id: "tabs", title: "Tabs" }, { section: "meetings", id: "web", title: "Meetings" },
+  { section: "appdata", id: "gmail", title: "Gmail" }, { section: "browser", id: "tabs", title: "Tabs" }, { section: "browser", id: "extension", title: "Extension" }, { section: "meetings", id: "web", title: "Meetings" },
   { section: "page", id: "control", title: "Page control", panel: "siteAccess", permissionNote: "Only on the approved sites above.",
-    groupSwitch: "Allow page control on approved sites" },
+    switches: [{ id: "page", title: "Allow page control on approved sites", tools: pageTools.map(tool => tool.id) },
+      { id: "trusted", title: "Allow real mouse, keyboard and screenshots on approved sites", tools: trustedPageTools.map(tool => tool.id),
+        note: "Only on the approved sites above, through the browser's debugger: the browser shows a \"debugging this browser\" bar while the agent works, and Cancel there stops it." }] },
   { section: "debug", id: "console", title: "Debug", panel: "debugAccess", permissionNote: "Only while a time-limited approval above is active." }];
-export const tools: BrowserTool[] = [slackCookies, slackApi, outlookMail, gmailSearch, gmailThread, gmailAttachments, gmailDraft, gmailReply, tabsOpen, tabsClose, googleMeet, zoom, teams, ...pageTools, ...debugTools];
+export const tools: BrowserTool[] = [slackCookies, slackApi, outlookMail, gmailSearch, gmailThread, gmailAttachments, gmailDraft, gmailReply, tabsOpen, tabsClose, extensionReload, googleMeet, zoom, teams, ...pageTools, ...trustedPageTools, ...debugTools];
+// Polled every second while the popup or the settings page is open.
+export const statusSources: (() => Promise<LiveStatus>)[] = [pageStatus];

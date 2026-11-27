@@ -8,6 +8,7 @@ import type { PageCommand, PageDocumentResult } from "../src/tools/page/pageDocu
 import { pageTools } from "../src/tools/page/pageTools.ts";
 import { hostPattern, openApproval, SiteAccess, webOrigin } from "../src/tools/page/siteAccess.ts";
 import { mountSiteAccess } from "../src/siteAccessPanel.ts";
+import { debuggerText, pageStatus } from "../src/tools/page/pageStatus.ts";
 import { siteAccessMessage } from "../src/siteAccessMessages.ts";
 import { protocolVersion } from "../../shared/protocol.ts";
 
@@ -47,7 +48,8 @@ beforeEach(() => {
     permissions: { contains: vi.fn(async ({ origins }) => origins.every((origin: string) => permitted.has(origin))),
       request: vi.fn(async ({ origins }) => { origins.forEach((origin: string) => permitted.add(origin)); return true; }) },
     action: { setBadgeText: vi.fn(async ({ text }) => { badge = text; }), getBadgeText: vi.fn(async () => badge), openPopup: vi.fn(async () => {}) },
-    runtime: { getURL: (path: string) => `chrome-extension://fixture/${path}` },
+    runtime: { getURL: (path: string) => `chrome-extension://fixture/${path}`, getContexts: vi.fn(async () => []) },
+    windows: { update: vi.fn(async () => ({})) },
     tabs: { get: vi.fn(async () => ({ id: 7, windowId: 1, url: "https://support.example/ticket", title: "Ticket", active: true, status: "complete" })),
       query: vi.fn(async () => []), create: vi.fn(async () => ({ id: 8 })), update: vi.fn(async () => ({})) },
     scripting: { executeScript: vi.fn() },
@@ -101,10 +103,12 @@ it("browser host permission alone is not an approval; revocation and ports are c
   expect(await access.check(origin)).toMatchObject({ code: "permission_missing" });
 });
 
-it("opens the fallback approval page when openPopup is unavailable", async () => {
+it("opens the settings page at the request's section when openPopup is unavailable", async () => {
+  await openApproval("page-control");
+  expect(chrome.tabs.create).not.toHaveBeenCalled();
   vi.mocked(chrome.action.openPopup).mockRejectedValue(new Error("Unavailable"));
-  await openApproval();
-  expect(chrome.tabs.create).toHaveBeenCalledWith({ url: "chrome-extension://fixture/approval.html", active: true });
+  await openApproval("page-control");
+  expect(chrome.tabs.create).toHaveBeenCalledWith({ url: "chrome-extension://fixture/options.html#page-control", active: true });
 });
 
 it("requestAccess returns immediately with caller and polling reports denial without requesting permission", async () => {
@@ -157,6 +161,72 @@ it("Approve requests permission synchronously in the click handler, then stores 
   dom.window.dispatchEvent(new dom.window.Event("pagehide"));
 });
 
+it("settings table lists the pending row first with Approve and Deny, filters by text, and approves a typed site inside the submit", async () => {
+  const access = new SiteAccess();
+  permitted.add(hostPattern("https://granted.example"));
+  await access.beginApproval("https://granted.example", null);
+  const site = await access.request("https://support.example", "agent", false);
+  const { document, dom } = page('<div id="panel"></div><p id="message"></p>');
+  const runtime = { sendMessage: vi.fn(siteAccessMessage) } as unknown as Pick<typeof chrome.runtime, "sendMessage">;
+  const rendered = vi.fn();
+  await mountSiteAccess(document, document.getElementById("panel")!, runtime, chrome.permissions, "settings", rendered);
+  expect(rendered).toHaveBeenCalled();
+  const rows = () => [...document.querySelectorAll("tbody tr")].map(row => row.textContent);
+  expect(rows()).toEqual([expect.stringContaining(`${site.origin}pendingagent`), expect.stringContaining("https://granted.exampleapproveduser")]);
+  expect(document.querySelector("tbody tr")!.getAttribute("data-pending")).toBe("site");
+  expect([...document.querySelectorAll("tbody tr:first-child button")].map(button => button.textContent)).toEqual(["Deny", "Approve"]);
+  expect(document.querySelector("h2")!.textContent).toBe("Sites · 2 of 100");
+  const filter = document.querySelector<HTMLInputElement>("input[type=search]")!;
+  filter.value = "granted";
+  filter.dispatchEvent(new dom.window.Event("input"));
+  expect(rows()).toEqual([expect.stringContaining(site.origin), expect.stringContaining("https://granted.example")]);
+  filter.value = "nothing matches";
+  filter.dispatchEvent(new dom.window.Event("input"));
+  expect(rows()).toEqual([expect.stringContaining(site.origin)]);
+  const typed = document.querySelector<HTMLInputElement>('input[aria-label="Site to approve"]')!;
+  typed.value = "not a site";
+  document.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+  expect(document.getElementById("message")!.textContent).toContain("Type a web address");
+  typed.value = "new.example";
+  document.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
+  expect(chrome.permissions.request).toHaveBeenCalledWith({ origins: ["https://new.example/*"] });
+  await vi.waitFor(async () => expect(await access.check("https://new.example")).toBeUndefined());
+  expect((await access.read()).find(item => item.origin === "https://new.example")).toMatchObject({ caller: "user", status: "approved" });
+  dom.window.dispatchEvent(new dom.window.Event("pagehide"));
+});
+
+it("gives the popup facts and the trusted switch line as plain text from the site list and the debugger state", async () => {
+  const access = new SiteAccess();
+  permitted.add(hostPattern("https://granted.example"));
+  await access.beginApproval("https://granted.example", null);
+  await access.request("https://support.example", "agent", false);
+  expect(await pageStatus()).toEqual({ facts: [{ label: "Approved sites", value: "1" }, { label: "Debugger", value: "Not attached" }],
+    switches: { "page-control-trusted": "Debugger: not attached" } });
+  expect(debuggerText({ tabs: 2, idleUntil: null })).toBe("Attached to 2 tabs · working");
+  expect(debuggerText({ tabs: 1, idleUntil: 20_400 }, 8_000)).toBe("Attached to 1 tab · detaches in 13 s");
+  expect(debuggerText({ tabs: 1, idleUntil: 1_000 }, 8_000)).toBe("Attached to 1 tab · detaches in 0 s");
+});
+
+it("popup part shows only pending requests and Allow this site for an unapproved active tab", async () => {
+  const access = new SiteAccess();
+  const site = await access.request("https://support.example", "agent", false);
+  chrome.tabs.query = vi.fn(async () => [{ url: "https://other.example/page" } as chrome.tabs.Tab]) as unknown as typeof chrome.tabs.query;
+  const { document, dom } = page('<div id="panel"></div><p id="message"></p>');
+  const runtime = { sendMessage: vi.fn(siteAccessMessage) } as unknown as Pick<typeof chrome.runtime, "sendMessage">;
+  await mountSiteAccess(document, document.getElementById("panel")!, runtime, chrome.permissions, "waiting");
+  const panel = document.getElementById("panel")!;
+  expect(panel.querySelector("table")).toBeNull();
+  expect(panel.querySelectorAll("[data-pending]")).toHaveLength(1);
+  expect(panel.textContent).toContain(`${site.origin}Asked by agent`);
+  expect(panel.textContent).toContain("https://other.example");
+  [...panel.querySelectorAll("button")].find(button => button.textContent === "Allow this site")!.click();
+  expect(chrome.permissions.request).toHaveBeenCalledWith({ origins: ["https://other.example/*"] });
+  await vi.waitFor(() => expect(panel.textContent).not.toContain("Allow this site"));
+  [...panel.querySelectorAll("button")].find(button => button.textContent === "Deny")!.click();
+  await vi.waitFor(() => expect(panel.querySelectorAll(".waiting-row")).toHaveLength(0));
+  dom.window.dispatchEvent(new dom.window.Event("pagehide"));
+});
+
 it("snapshots visible controls with names, values, states and open shadow roots, with bounded results", () => {
   const p = page('<label for="body">Reply</label><textarea id="body">draft</textarea><input type="checkbox" aria-label="Notify" checked><input type="password" value="fixture"><button hidden>Hidden</button><div id="shadow"></div>');
   p.document.getElementById("shadow")!.attachShadow({ mode: "open" }).innerHTML = '<button aria-label="Comment">+</button>';
@@ -169,15 +239,34 @@ it("snapshots visible controls with names, values, states and open shadow roots,
   expect(p.execute(command({ limit: 1 }))).toMatchObject({ ok: true, elements: [expect.any(Object)], truncated: true });
 });
 
-it("refuses stale or detached refs, ambiguous locators, hidden elements and ungranted frames", () => {
+it("retains the last four snapshot generations on the same page and refuses evicted, detached, ambiguous, hidden or ungranted refs", () => {
   const p = page('<button>Comment</button><button>Comment</button>');
-  p.execute(command());
-  p.execute(command({ generation: "two" }));
-  expect(p.execute(command({ operation: "act", locator: { ref: "e1" }, action: "click" }))).toMatchObject({ code: "tab_not_ready", message: expect.stringContaining("Stale") });
+  p.execute(command({ generation: "g1" }));
+  p.execute(command({ generation: "g2" }));
+  expect(p.execute(command({ operation: "act", generation: "g1", locator: { ref: "e1" }, action: "click" }))).toMatchObject({ ok: true });
+  for (const gen of ["g3", "g4", "g5"])
+    p.execute(command({ generation: gen }));
+  expect(p.execute(command({ operation: "act", generation: "g1", locator: { ref: "e1" }, action: "click" }))).toMatchObject({ code: "tab_not_ready", message: expect.stringContaining("Stale") });
   expect(p.execute(command({ operation: "act", locator: { role: "button", name: "Comment" }, action: "click" }))).toMatchObject({ code: "tab_not_ready", message: expect.stringContaining("2") });
   p.document.querySelector("button")!.remove();
-  expect(p.execute(command({ operation: "act", generation: "two", locator: { ref: "e1" }, action: "click" }))).toMatchObject({ code: "tab_not_ready" });
+  expect(p.execute(command({ operation: "act", generation: "g5", locator: { ref: "e1" }, action: "click" }))).toMatchObject({ code: "tab_not_ready" });
   expect(p.execute(command({ origins: ["https://different.example"] }))).toMatchObject({ code: "permission_missing" });
+});
+
+it("filters snapshots by role, query, selector and frame, reports ARIA states, placeholder and optional rect", () => {
+  const p = page('<button aria-expanded="true" aria-pressed="false">Track Changes</button><div role="tab" aria-selected="true">Review</div><input aria-label="Find" placeholder="Search document" value="abc">');
+  Object.defineProperty(p.dom.window.Element.prototype, "getBoundingClientRect", {
+    value() { return { left: 10.4, top: 20.6, width: 100.2, height: 30.8, right: 110.6, bottom: 51.4, x: 10.4, y: 20.6, toJSON() {} }; },
+  });
+  expect(p.execute(command({ includeRect: true }))).toMatchObject({ ok: true, elements: [
+    { role: "button", name: "Track Changes", expanded: true, pressed: false, rect: { x: 10, y: 21, width: 100, height: 31 } },
+    { role: "tab", name: "Review", selected: true, rect: { x: 10, y: 21, width: 100, height: 31 } },
+    { role: "textbox", name: "Find", value: "abc", placeholder: "Search document", rect: { x: 10, y: 21, width: 100, height: 31 } },
+  ] });
+  expect(p.execute(command({ filterRole: "button" }))).toMatchObject({ ok: true, elements: [{ name: "Track Changes" }] });
+  expect(p.execute(command({ query: "search document" }))).toMatchObject({ ok: true, elements: [{ name: "Find" }] });
+  expect(p.execute(command({ filterSelector: "input" }))).toMatchObject({ ok: true, elements: [{ name: "Find" }] });
+  expect(p.execute(command({ filterSelector: "div..bad" }))).toMatchObject({ ok: false, code: "tool_args_invalid" });
 });
 
 it.each(['<button type="submit">comment</button>', '<button>comment</button>', '<input type="submit" value="comment">'])
@@ -330,11 +419,35 @@ it("dispatches the real registry tools through site gates and frame-bound refs, 
   expect(await call("page.act", { tabId: 7, ref: value.elements[1].ref, action: "fill", text: "Private draft" })).toMatchObject({ ok: true });
   expect(p.document.querySelector("textarea")!.value).toBe("Private draft");
   expect(await call("page.act", { tabId: 7, ref: value.elements[2].ref, action: "click" })).toMatchObject({ ok: true });
-  await call("page.snapshot", { tabId: 7 });
+  // One extra snapshot keeps recent refs valid; four more snapshots evict the oldest generation.
+  await call("page.snapshot", { tabId: 7, frameId: 1 });
+  expect(await call("page.act", { tabId: 7, ref: value.elements[0].ref, action: "click" })).toMatchObject({ ok: true });
+  for (let i = 0; i < 4; i++)
+    await call("page.snapshot", { tabId: 7 });
   expect(await call("page.act", { tabId: 7, ref: value.elements[0].ref, action: "click" })).toMatchObject({ code: "tab_not_ready" });
   data.agentAccess = false;
   expect(await call("page.read", { tabId: 7 })).toMatchObject({ code: "access_off" });
   expect(JSON.stringify(await log.read())).not.toContain("Private draft");
+});
+
+it("waits for visible and hidden text or elements across frames with page.waitFor", async () => {
+  const p = page('<div id="status">Loading</div>');
+  permitted.add(hostPattern("https://support.example"));
+  await new SiteAccess().beginApproval("https://support.example", null);
+  let polls = 0;
+  vi.mocked(chrome.scripting.executeScript).mockImplementation((async (injection: { args: [PageCommand] }) => {
+    polls++;
+    if (polls === 2)
+      p.document.getElementById("status")!.textContent = "Result 1 of 1";
+    return [{ frameId: 0, documentId: "doc0", result: p.execute(...injection.args) }];
+  }) as unknown as typeof chrome.scripting.executeScript);
+  const waitFor = pageTools.find(tool => tool.id === "page.waitFor")!;
+  expect(await waitFor.run({ tabId: 7, text: "Result 1 of 1", timeoutMs: 2000 })).toMatchObject({ ok: true, value: { status: "matched", state: "visible", frameId: 0 } });
+  expect(polls).toBe(2);
+  expect(await waitFor.run({ tabId: 7, text: "Loading", state: "hidden", timeoutMs: 1000 })).toMatchObject({ ok: true, value: { status: "matched", state: "hidden" } });
+  expect(await waitFor.run({ tabId: 7, text: "Never appears", timeoutMs: 120 })).toMatchObject({ ok: false, code: "tab_not_ready", message: expect.stringContaining("Timed out") });
+  expect(await waitFor.run({ tabId: 7 })).toMatchObject({ code: "tool_args_invalid" });
+  expect(await waitFor.run({ tabId: 7, text: "x", timeoutMs: 20_000 })).toMatchObject({ code: "tool_args_invalid" });
 });
 
 it("click with newTab opens the link in a background tab beside the page, like Ctrl+click, and leaves the page in place", async () => {

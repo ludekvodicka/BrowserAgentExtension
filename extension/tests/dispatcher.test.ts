@@ -55,19 +55,21 @@ it("stops at each gate in order and records refusals without running a tool", as
   expect((await s.log.read()).map(row => row.outcome)).toEqual(["access_off", "tool_unknown", "tool_denied", "permission_missing"]);
 });
 
-it("runs once and retains only the newest 20 metadata records under concurrent writes", async () => {
+it("runs once and retains only the newest 200 metadata records under concurrent writes, and clears them", async () => {
   const s = setup();
   await s.state.setAgentAccess(true);
   await s.state.setEnabledTools([s.tool.id]);
   expect(await s.dispatch(s.request)).toMatchObject({ ok: true, value: "invented-fixture-value" });
   expect(s.tool.run).toHaveBeenCalledTimes(1);
   expect(await s.log.read()).toEqual([{ at: expect.any(String), tool: s.tool.id, caller: "test", outcome: "ok" }]);
-  await Promise.all(Array.from({ length: 25 }, (_, i) => s.log.add({ at: String(i), tool: "fixture", caller: "test", outcome: "ok" })));
+  await Promise.all(Array.from({ length: 205 }, (_, i) => s.log.add({ at: String(i), tool: "fixture", caller: "test", outcome: "ok" })));
   const entries = await s.log.read();
-  expect(entries).toHaveLength(20);
+  expect(entries).toHaveLength(200);
   expect(entries[0].at).toBe("5");
-  expect(entries[19].at).toBe("24");
+  expect(entries[199].at).toBe("204");
   expect(JSON.stringify(entries)).not.toContain("invented-fixture-value");
+  await Promise.all([s.log.add({ at: "before", tool: "fixture", caller: "test", outcome: "ok" }), s.log.clear()]);
+  expect(await s.log.read()).toEqual([]);
 });
 
 it("passes files only to a tool that accepts them", async () => {

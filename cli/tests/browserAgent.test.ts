@@ -91,13 +91,54 @@ it("version 1 peers are refused before a tool call", async () => {
   expect(fixture.calls.every(request => request.op === "describe")).toBe(true);
 });
 
-it("passes JSON object arguments through the real pipe", async () => {
+it("passes JSON object arguments through the real pipe and returns a compact profile without tools", async () => {
   const fixture = await fakeProfile();
   fixture.profile.tools[0].sensitive = false;
-  expect(await runCli(["call", fixture.profile.instanceId, "fixture.session.read", "--args", '{"a":1}']))
-    .toMatchObject({ exitCode: 0 });
+  const result = await runCli(["call", fixture.profile.instanceId, "fixture.session.read", "--args", '{"a":1}']);
+  expect(result).toMatchObject({ exitCode: 0, output: { ok: true, profile: { instanceId: fixture.profile.instanceId, label: null, extensionVersion: "0.1.0" } } });
+  expect((result.output as { profile: Record<string, unknown> }).profile).not.toHaveProperty("tools");
   expect(fixture.calls.filter(request => request.op === "call"))
     .toEqual([{ op: "call", protocolVersion, tool: "fixture.session.read", caller: "cli", args: { a: 1 } }]);
+});
+
+it("decodes image dataUrl directly to binary when --out ends with .jpg or .png, omitting dataUrl from stdout", async () => {
+  const id = randomUUID();
+  const profile: ProfileInfo = { instanceId: id, label: null, agentAccess: true, extensionVersion: "0.7.0", protocolVersion,
+    tools: [{ id: "page.capture", section: "page", group: "control", title: "Capture", hosts: [], sensitive: true, enabled: true }] };
+  const rawBytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const dataUrl = `data:image/jpeg;base64,${rawBytes.toString("base64")}`;
+  const sockets = new Set<Socket>();
+  const server = createServer(socket => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    socket.on("error", () => {});
+    let buffer = "";
+    socket.on("data", chunk => {
+      buffer += chunk.toString();
+      if (!buffer.includes("\n"))
+        return;
+      const request: PipeRequest = JSON.parse(buffer.split("\n")[0]);
+      socket.end(JSON.stringify({ ok: true, profile, ...(request.op === "call"
+        ? { value: { status: "captured", tabId: 7, mimeType: "image/jpeg", dataUrl, viewport: { width: 1000, height: 500 }, scale: 1 } } : {}) }) + "\n");
+    });
+  });
+  const pipe = profileEndpoint(id);
+  if (process.platform === "darwin")
+    mkdirSync(endpointDirectory(), { recursive: true, mode: 0o700 });
+  server.listen(pipe);
+  await once(server, "listening");
+  cleanup.push(() => { sockets.forEach(socket => socket.destroy()); server.close(); });
+  const base = fileURLToPath(new URL("../../../.aidocs/temp/", import.meta.url));
+  mkdirSync(base, { recursive: true });
+  const directory = mkdtempSync(join(base, "browser-agent-img-"));
+  cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+  const jpg = join(directory, "shot.jpg");
+  const result = await runCli(["call", id, "page.capture", "--out", jpg]);
+  expect(result).toMatchObject({ exitCode: 0, output: { ok: true, wrote: jpg, value: { status: "captured", tabId: 7, mimeType: "image/jpeg", viewport: { width: 1000, height: 500 }, scale: 1 } } });
+  expect(JSON.stringify(result.output)).not.toContain("dataUrl");
+  expect(readFileSync(jpg).equals(rawBytes)).toBe(true);
+  const wrong = join(directory, "shot.png");
+  expect(await runCli(["call", id, "page.capture", "--out", wrong])).toMatchObject({ exitCode: 3, output: { code: "tool_args_invalid" } });
 });
 
 it("sends each --file by name and base64 content; a missing file exits 2 before discovery", async () => {
