@@ -24,6 +24,45 @@ const platform = (): Platform => /mac/i.test(navigator.platform) ? "mac" : "othe
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const actionFields: Record<InputAction, string[]> = { click: ["button", "clickCount", "at"], hover: ["at"], type: ["text"], fill: ["text"], press: ["key", "repeat"], scroll: ["x", "y"] };
 
+function fillPressStep(args: Record<string, unknown>, step: Extract<InputStep, { action: InputAction }>): InputStep | ToolFailure {
+  step.keys = typeof args.key === "string" ? keyEvents(args.key, platform()) ?? undefined : undefined;
+  if (!step.keys)
+    return invalid("press requires a key such as Enter, Escape, Tab, F2, Control+Shift+E or Alt+ArrowDown, each modifier once.");
+  if (args.repeat !== undefined && (!integer(args.repeat) || (args.repeat as number) < 1 || (args.repeat as number) > 100))
+    return invalid("repeat must be an integer from 1 to 100.");
+  step.repeat = (args.repeat as number | undefined) ?? 1;
+  return step;
+}
+
+function fillActionStep(action: InputAction, args: Record<string, unknown>, step: Extract<InputStep, { action: InputAction }>): InputStep | ToolFailure {
+  switch (action) {
+    case "click":
+      if (args.button !== undefined && !Object.hasOwn(mouseButtons, args.button as string))
+        return invalid("button is left, right or middle.");
+      if (args.clickCount !== undefined && (!integer(args.clickCount) || (args.clickCount as number) < 1 || (args.clickCount as number) > 3))
+        return invalid("clickCount is 1, 2 (double click) or 3.");
+      step.button = (args.button as MouseButton | undefined) ?? "left";
+      step.clickCount = (args.clickCount as number | undefined) ?? 1;
+      break;
+    case "type": case "fill":
+      if (typeof args.text !== "string" || args.text.length > 100_000 || action === "type" && !args.text)
+        return invalid(`${action} requires text, at most 100,000 characters${action === "type" ? ", not empty" : ""}.`);
+      step.text = args.text;
+      break;
+    case "press":
+      return fillPressStep(args, step);
+    case "scroll":
+      if (args.x === undefined && args.y === undefined || [args.x ?? 0, args.y ?? 0].some(value => typeof value !== "number" || !Number.isFinite(value) || Math.abs(value) > 100_000))
+        return invalid("scroll requires finite x/y wheel offsets, at most 100,000 pixels.");
+      step.x = (args.x as number | undefined) ?? 0;
+      step.y = (args.y as number | undefined) ?? 0;
+      break;
+    case "hover": break;
+    default: throw new Error("Unknown input action.");
+  }
+  return step;
+}
+
 function stepFrom(args: Record<string, unknown>, inBatch: boolean): InputStep | ToolFailure {
   const action = args.action as InputAction | "wait";
   if (inBatch && action === "wait") {
@@ -51,38 +90,7 @@ function stepFrom(args: Record<string, unknown>, inBatch: boolean): InputStep | 
     return invalid("frameId selects the frame of a selector or role locator; type and press without a locator go to the focused element.");
   const step: Extract<InputStep, { action: InputAction }> = { action: action as InputAction, locator, frameId: args.frameId as number | undefined,
     at: args.at as FramePoint | undefined, repeat: 1, button: "left", clickCount: 1, x: 0, y: 0 };
-  switch (action) {
-    case "click":
-      if (args.button !== undefined && !Object.hasOwn(mouseButtons, args.button as string))
-        return invalid("button is left, right or middle.");
-      if (args.clickCount !== undefined && (!integer(args.clickCount) || (args.clickCount as number) < 1 || (args.clickCount as number) > 3))
-        return invalid("clickCount is 1, 2 (double click) or 3.");
-      step.button = (args.button as MouseButton | undefined) ?? "left";
-      step.clickCount = (args.clickCount as number | undefined) ?? 1;
-      break;
-    case "type": case "fill":
-      if (typeof args.text !== "string" || args.text.length > 100_000 || action === "type" && !args.text)
-        return invalid(`${action} requires text, at most 100,000 characters${action === "type" ? ", not empty" : ""}.`);
-      step.text = args.text;
-      break;
-    case "press":
-      step.keys = typeof args.key === "string" ? keyEvents(args.key, platform()) ?? undefined : undefined;
-      if (!step.keys)
-        return invalid("press requires a key such as Enter, Escape, Tab, F2, Control+Shift+E or Alt+ArrowDown, each modifier once.");
-      if (args.repeat !== undefined && (!integer(args.repeat) || (args.repeat as number) < 1 || (args.repeat as number) > 100))
-        return invalid("repeat must be an integer from 1 to 100.");
-      step.repeat = (args.repeat as number | undefined) ?? 1;
-      break;
-    case "scroll":
-      if (args.x === undefined && args.y === undefined || [args.x ?? 0, args.y ?? 0].some(value => typeof value !== "number" || !Number.isFinite(value) || Math.abs(value) > 100_000))
-        return invalid("scroll requires finite x/y wheel offsets, at most 100,000 pixels.");
-      step.x = (args.x as number | undefined) ?? 0;
-      step.y = (args.y as number | undefined) ?? 0;
-      break;
-    case "hover": break;
-    default: throw new Error("Unknown input action.");
-  }
-  return step;
+  return fillActionStep(action as InputAction, args, step);
 }
 
 function requestFrom(args: Record<string, unknown>): InputRequest | ToolFailure {
@@ -96,7 +104,7 @@ function requestFrom(args: Record<string, unknown>): InputRequest | ToolFailure 
     const parsed: InputStep[] = [];
     let totalWait = 0;
     for (let index = 0; index < args.steps.length; index++) {
-      const raw = args.steps[index];
+      const raw: unknown = args.steps[index];
       if (!isRecord(raw))
         return invalid(`Step ${index + 1} must be an object.`);
       const step = stepFrom(raw, true);
@@ -170,65 +178,60 @@ async function activate(tab: chrome.tabs.Tab): Promise<void> {
   await wait(300);
 }
 
-async function perform(send: Send, targets: () => ChildTarget[], tabId: number, located: FrameTarget | undefined, command: PageCommand, input: Extract<InputStep, { action: InputAction }>): Promise<ToolResult> {
-  if (input.at) {
-    const found = await pointFrame(tabId, input.at);
-    if ("ok" in found)
-      return found;
-    located = found.located;
-    command.at = found.point;
-    command.origins = found.origins;
+const documentChanged = missing("The document changed during the operation. Take a new page.snapshot before trying again.");
+
+async function typeKeySteps(send: Send, steps: ReturnType<typeof typingSteps>): Promise<void> {
+  for (const step of steps)
+    if ("insert" in step)
+      await send("Input.insertText", { text: step.insert });
+    else for (const event of step.keys)
+      await send("Input.dispatchKeyEvent", event);
+}
+
+async function performKeyboard(send: Send, located: FrameTarget | undefined, page: (extra: Partial<PageCommand>) => Promise<PageDocumentResult | undefined>,
+  value: Record<string, unknown>, input: Extract<InputStep, { action: InputAction }>): Promise<ToolResult> {
+  if (located) {
+    const focused = await page({ prepare: input.action === "fill" ? "select" : "focus" });
+    if (!focused)
+      return documentChanged;
+    if (!focused.ok)
+      return focused;
+    if (focused.hidden)
+      Object.assign(value, { hidden: true, note: hiddenNote });
   }
-  const page = (extra: Partial<PageCommand>) => inject(located!.target, pageDocument, [{ ...command, ...extra }]) as Promise<PageDocumentResult | undefined>;
-  const changed = missing("The document changed during the operation. Take a new page.snapshot before trying again.");
-  const value = { status: "acted", trusted: true, tabId, action: input.action, ...(located ? { frameId: located.frameId } : {}) };
-  let sessionId: string | undefined;
-  const mouse = (params: Record<string, unknown>) => send("Input.dispatchMouseEvent", { pointerType: "mouse", ...params }, sessionId);
-  const typeSteps = async (steps: ReturnType<typeof typingSteps>) => {
-    for (const step of steps)
-      if ("insert" in step)
-        await send("Input.insertText", { text: step.insert });
-      else for (const event of step.keys)
-        await send("Input.dispatchKeyEvent", event);
-  };
-  if (input.action === "type" || input.action === "press" || input.action === "fill") {
-    if (located) {
-      const focused = await page({ prepare: input.action === "fill" ? "select" : "focus" });
-      if (!focused)
-        return changed;
-      if (!focused.ok)
-        return focused;
-      if (focused.hidden)
-        Object.assign(value, { hidden: true, note: hiddenNote });
-    }
-    if (input.action === "press") {
-      for (let count = 0; count < input.repeat; count++)
-        await typeSteps([{ keys: input.keys! }]);
-    } else if (input.action === "fill") {
-      const currentPlatform = platform();
-      // Trusted select-all + backspace clears custom controls (Fluent UI, React) that ignore DOM selection alone.
-      await typeSteps([{ keys: keyEvents(currentPlatform === "mac" ? "Meta+a" : "Control+a", currentPlatform)! },
-        { keys: keyEvents("Backspace", currentPlatform)! }]);
-      if (input.text)
-        await typeSteps(typingSteps(input.text, currentPlatform));
-    } else await typeSteps(typingSteps(input.text!, platform()));
-    return { ok: true, value };
-  }
+  if (input.action === "press") {
+    for (let count = 0; count < input.repeat; count++)
+      await typeKeySteps(send, [{ keys: input.keys! }]);
+  } else if (input.action === "fill") {
+    const currentPlatform = platform();
+    // Trusted select-all + backspace clears custom controls (Fluent UI, React) that ignore DOM selection alone.
+    await typeKeySteps(send, [{ keys: keyEvents(currentPlatform === "mac" ? "Meta+a" : "Control+a", currentPlatform)! },
+      { keys: keyEvents("Backspace", currentPlatform)! }]);
+    if (input.text)
+      await typeKeySteps(send, typingSteps(input.text, currentPlatform));
+  } else await typeKeySteps(send, typingSteps(input.text!, platform()));
+  return { ok: true, value };
+}
+
+async function performPointer(send: Send, targets: () => ChildTarget[], tabId: number, located: FrameTarget | undefined,
+  page: (extra: Partial<PageCommand>) => Promise<PageDocumentResult | undefined>, value: Record<string, unknown>,
+  input: Extract<InputStep, { action: InputAction }>): Promise<ToolResult> {
   const viewport = (await send("Page.getLayoutMetrics") as Metrics).cssLayoutViewport;
   if (input.action === "scroll" && !located) {
-    await mouse({ type: "mouseWheel", x: viewport.clientWidth / 2, y: viewport.clientHeight / 2, deltaX: input.x, deltaY: input.y });
+    await send("Input.dispatchMouseEvent", { pointerType: "mouse", type: "mouseWheel", x: viewport.clientWidth / 2, y: viewport.clientHeight / 2, deltaX: input.x, deltaY: input.y });
     return { ok: true, value };
   }
   const nonce = crypto.randomUUID();
   const spot = await page({ prepare: "pointer", nonce });
   if (!spot)
-    return changed;
+    return documentChanged;
   if (!spot.ok)
     return spot;
   if (spot.hidden)
     Object.assign(value, { hidden: true, note: hiddenNote });
   const local = spot.point!;
-  sessionId = located!.frameId !== 0 ? frameSession(targets(), spot.url) : undefined;
+  const sessionId = located!.frameId !== 0 ? frameSession(targets(), spot.url) : undefined;
+  const mouse = (params: Record<string, unknown>) => send("Input.dispatchMouseEvent", { pointerType: "mouse", ...params }, sessionId);
   let top: FramePoint | undefined = input.at ?? (located!.frameId === 0 ? local : undefined);
   if (!top) {
     const lifted = await topPoint(tabId, located!.documentId!, local);
@@ -254,7 +257,7 @@ async function perform(send: Send, targets: () => ChildTarget[], tabId: number, 
     hit = await page({ operation: "verify", nonce });
   }
   if (!hit)
-    return changed;
+    return documentChanged;
   if (!hit.ok)
     return hit;
   const at = { ...value, route: sessionId ? "frame" : "page", target: spot.target, ...(top ? { point: { x: Math.round(top.x), y: Math.round(top.y) } } : {}) };
@@ -268,6 +271,22 @@ async function perform(send: Send, targets: () => ChildTarget[], tabId: number, 
   else if (input.action !== "hover")
     throw new Error("Unknown pointer action.");
   return { ok: true, value: at };
+}
+
+async function perform(send: Send, targets: () => ChildTarget[], tabId: number, located: FrameTarget | undefined, command: PageCommand, input: Extract<InputStep, { action: InputAction }>): Promise<ToolResult> {
+  if (input.at) {
+    const found = await pointFrame(tabId, input.at);
+    if ("ok" in found)
+      return found;
+    located = found.located;
+    command.at = found.point;
+    command.origins = found.origins;
+  }
+  const page = (extra: Partial<PageCommand>) => inject<PageDocumentResult>(located!.target, pageDocument, [{ ...command, ...extra }]);
+  const value = { status: "acted", trusted: true, tabId, action: input.action, ...(located ? { frameId: located.frameId } : {}) };
+  if (input.action === "type" || input.action === "press" || input.action === "fill")
+    return performKeyboard(send, located, page, value, input);
+  return performPointer(send, targets, tabId, located, page, value, input);
 }
 
 async function runInput(args: unknown): Promise<ToolResult> {

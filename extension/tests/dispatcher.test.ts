@@ -8,20 +8,21 @@ import type { BrowserTool } from "../src/tools/browserTool.ts";
 
 export function storageFixture() {
   const data: Record<string, unknown> = {};
-  return { data, get: vi.fn(async () => structuredClone(data)), set: vi.fn(async (values: Record<string, unknown>) => { Object.assign(data, structuredClone(values)); }) };
+  return { data, get: vi.fn(() => Promise.resolve(structuredClone(data))), set: vi.fn((values: Record<string, unknown>) => { Object.assign(data, structuredClone(values)); return Promise.resolve(); }) };
 }
 
 function setup() {
   const storage = storageFixture();
   const state = new ProfileState(storage);
   const log = new RequestLog(storage);
+  const toolRun = vi.fn<BrowserTool["run"]>(() => Promise.resolve({ ok: true as const, value: "invented-fixture-value" }));
   const tool: BrowserTool = { id: "test.tool.read", section: "test", group: "tool", title: "Fixture tool", hosts: ["https://example.com/*"], sensitive: true,
-    run: vi.fn(async () => ({ ok: true as const, value: "invented-fixture-value" })) };
-  const permissions = { contains: vi.fn(async () => true) };
-  const action = { setBadgeText: vi.fn(async () => {}) };
+    run: toolRun };
+  const permissions = { contains: vi.fn(() => Promise.resolve(true)) };
+  const action = { setBadgeText: vi.fn(() => Promise.resolve()) };
   const dispatch = createDispatcher(state, log, [tool], permissions, action, "0.1.0");
   const request: RelayRequest = { id: "fixture", protocolVersion, op: "call", tool: tool.id, caller: "test" };
-  return { storage, state, log, tool, permissions, action, dispatch, request };
+  return { storage, state, log, tool, toolRun, permissions, action, dispatch, request };
 }
 
 it("initializes one UUID even on concurrent reads and defaults to deny", async () => {
@@ -50,7 +51,7 @@ it("stops at each gate in order and records refusals without running a tool", as
   await s.state.setEnabledTools([s.tool.id]);
   s.permissions.contains.mockResolvedValue(false);
   expect(await s.dispatch(s.request)).toMatchObject({ code: "permission_missing" });
-  expect(s.tool.run).not.toHaveBeenCalled();
+  expect(s.toolRun).not.toHaveBeenCalled();
   expect(s.action.setBadgeText).toHaveBeenCalledTimes(4);
   expect((await s.log.read()).map(row => row.outcome)).toEqual(["access_off", "tool_unknown", "tool_denied", "permission_missing"]);
 });
@@ -60,8 +61,8 @@ it("runs once and retains only the newest 200 metadata records under concurrent 
   await s.state.setAgentAccess(true);
   await s.state.setEnabledTools([s.tool.id]);
   expect(await s.dispatch(s.request)).toMatchObject({ ok: true, value: "invented-fixture-value" });
-  expect(s.tool.run).toHaveBeenCalledTimes(1);
-  expect(await s.log.read()).toEqual([{ at: expect.any(String), tool: s.tool.id, caller: "test", outcome: "ok" }]);
+  expect(s.toolRun).toHaveBeenCalledTimes(1);
+  expect(await s.log.read()).toEqual([{ at: expect.any(String) as unknown, tool: s.tool.id, caller: "test", outcome: "ok" }]);
   await Promise.all(Array.from({ length: 205 }, (_, i) => s.log.add({ at: String(i), tool: "fixture", caller: "test", outcome: "ok" })));
   const entries = await s.log.read();
   expect(entries).toHaveLength(200);
@@ -77,12 +78,12 @@ it("passes files only to a tool that accepts them", async () => {
   await s.state.setAgentAccess(true);
   await s.state.setEnabledTools([s.tool.id]);
   const files = [{ name: "a.pdf", data: "QUJD" }];
-  expect(await s.dispatch({ ...s.request, files })).toMatchObject({ code: "tool_args_invalid", message: expect.stringContaining("--file") });
-  expect(s.tool.run).not.toHaveBeenCalled();
+  expect(await s.dispatch({ ...s.request, files })).toMatchObject({ code: "tool_args_invalid", message: expect.stringContaining("--file") as unknown });
+  expect(s.toolRun).not.toHaveBeenCalled();
   Object.assign(s.tool, { acceptsFiles: true });
   expect(await s.dispatch({ ...s.request, files })).toMatchObject({ ok: true });
   expect(await s.dispatch(s.request)).toMatchObject({ ok: true });
-  expect(vi.mocked(s.tool.run).mock.calls).toEqual([[undefined, files, { caller: "test" }], [undefined, [], { caller: "test" }]]);
+  expect(s.toolRun.mock.calls).toEqual([[undefined, files, { caller: "test" }], [undefined, [], { caller: "test" }]]);
 });
 
 it("keeps quiet successes out of the log but records refusals including oversized successes", async () => {
@@ -92,9 +93,9 @@ it("keeps quiet successes out of the log but records refusals including oversize
   await s.state.setAgentAccess(true);
   await s.state.setEnabledTools([s.tool.id]);
   expect(await s.dispatch(s.request)).toMatchObject({ ok: true });
-  vi.mocked(s.tool.run).mockResolvedValueOnce({ ok: false, code: "tab_missing", message: "No fixture tab" });
+  s.toolRun.mockResolvedValueOnce({ ok: false, code: "tab_missing", message: "No fixture tab" });
   expect(await s.dispatch(s.request)).toMatchObject({ code: "tab_missing" });
-  vi.mocked(s.tool.run).mockResolvedValueOnce({ ok: true, value: "x".repeat(900_001) });
+  s.toolRun.mockResolvedValueOnce({ ok: true, value: "x".repeat(900_001) });
   expect(await s.dispatch(s.request)).toMatchObject({ code: "result_too_large" });
   expect((await s.log.read()).map(row => row.outcome)).toEqual(["access_off", "tab_missing", "result_too_large"]);
 });
@@ -105,9 +106,9 @@ it("honors master revocation before run but returns a tool already running", asy
   await s.state.setAgentAccess(true);
   s.permissions.contains.mockImplementationOnce(async () => { await s.state.setAgentAccess(false); return true; });
   expect(await s.dispatch(s.request)).toMatchObject({ code: "access_off" });
-  expect(s.tool.run).not.toHaveBeenCalled();
+  expect(s.toolRun).not.toHaveBeenCalled();
   await s.state.setAgentAccess(true);
-  vi.mocked(s.tool.run).mockImplementationOnce(async () => { await s.state.setAgentAccess(false); return { ok: true, value: "fixture" }; });
+  s.toolRun.mockImplementationOnce(async () => { await s.state.setAgentAccess(false); return { ok: true, value: "fixture" }; });
   expect(await s.dispatch(s.request)).toMatchObject({ ok: true });
   expect(await s.dispatch(s.request)).toMatchObject({ code: "access_off" });
   expect((await s.state.read()).enabledTools).toEqual([s.tool.id]);
@@ -118,8 +119,8 @@ it("sanitizes thrown errors and rejects version mismatch before the tool", async
   await s.state.setAgentAccess(true);
   await s.state.setEnabledTools([s.tool.id]);
   expect(await s.dispatch({ ...s.request, protocolVersion: 99 })).toMatchObject({ code: "protocol_mismatch" });
-  expect(s.tool.run).not.toHaveBeenCalled();
-  vi.mocked(s.tool.run).mockRejectedValueOnce(new Error("invented-private-value"));
+  expect(s.toolRun).not.toHaveBeenCalled();
+  s.toolRun.mockRejectedValueOnce(new Error("invented-private-value"));
   const response = await s.dispatch(s.request);
   expect(response).toMatchObject({ code: "extension_error" });
   expect(JSON.stringify(response)).not.toContain("invented-private-value");
@@ -130,19 +131,19 @@ it("rejects protocol v1 before checking permissions or running a tool", async ()
   const s = setup();
   expect(await s.dispatch({ ...s.request, protocolVersion: 1 })).toMatchObject({ code: "protocol_mismatch" });
   expect(s.permissions.contains).not.toHaveBeenCalled();
-  expect(s.tool.run).not.toHaveBeenCalled();
+  expect(s.toolRun).not.toHaveBeenCalled();
 });
 
 it.each(["x".repeat(900_001), "😀".repeat(300_000)])("refuses oversized results before logging without disconnecting", async value => {
   const s = setup();
   await s.state.setAgentAccess(true);
   await s.state.setEnabledTools([s.tool.id]);
-  vi.mocked(s.tool.run).mockResolvedValueOnce({ ok: true, value });
+  s.toolRun.mockResolvedValueOnce({ ok: true, value });
   const response = await s.dispatch(s.request);
   expect(response).toMatchObject({ ok: false, code: "result_too_large" });
   expect(response).not.toHaveProperty("value");
   expect(new TextEncoder().encode(JSON.stringify(response)).length).toBeLessThan(maxMessageBytes);
-  expect(await s.log.read()).toEqual([{ at: expect.any(String), tool: s.tool.id, caller: "test", outcome: "result_too_large" }]);
+  expect(await s.log.read()).toEqual([{ at: expect.any(String) as unknown, tool: s.tool.id, caller: "test", outcome: "result_too_large" }]);
   expect(s.action.setBadgeText).toHaveBeenCalledWith({ text: "!" });
   expect(await s.dispatch(s.request)).toMatchObject({ ok: true });
 });
@@ -166,17 +167,17 @@ it("allows a sensitive tool to return a file up to 25 MB, refuses over 25 MB and
   await s.state.setAgentAccess(true);
   await s.state.setEnabledTools([s.tool.id]);
   const big = "QUJD".repeat(400_000);
-  vi.mocked(s.tool.run).mockResolvedValueOnce({ ok: true, value: { bytes: 1_200_000 }, file: { data: big } });
+  s.toolRun.mockResolvedValueOnce({ ok: true, value: { bytes: 1_200_000 }, file: { data: big } });
   const ok = await s.dispatch(s.request);
   expect(ok).toMatchObject({ ok: true, value: { bytes: 1_200_000 }, file: { data: big } });
 
   const overCap = "A".repeat(Math.ceil((maxFileBytes + 3) / 3) * 4);
-  vi.mocked(s.tool.run).mockResolvedValueOnce({ ok: true, value: { bytes: maxFileBytes + 3 }, file: { data: overCap } });
+  s.toolRun.mockResolvedValueOnce({ ok: true, value: { bytes: maxFileBytes + 3 }, file: { data: overCap } });
   const refused = await s.dispatch(s.request);
   expect(refused).toMatchObject({ ok: false, code: "result_too_large" });
   expect(refused).not.toHaveProperty("file");
 
   Object.assign(s.tool, { sensitive: false });
-  vi.mocked(s.tool.run).mockResolvedValueOnce({ ok: true, value: { bytes: 3 }, file: { data: "QUJD" } });
+  s.toolRun.mockResolvedValueOnce({ ok: true, value: { bytes: 3 }, file: { data: "QUJD" } });
   expect(await s.dispatch(s.request)).toMatchObject({ ok: false, code: "extension_error" });
 });

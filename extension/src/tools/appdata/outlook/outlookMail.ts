@@ -31,8 +31,10 @@ export function outlookMailPath(method: unknown, params: Params): string | null 
       || !optional(params.skip, isCount(100_000)) || !optional(params.unreadOnly, value => typeof value === "boolean"))
       return null;
     const filter = [since && `ReceivedDateTime ge ${since.toISOString()}`, params.unreadOnly && "IsRead eq false"].filter(Boolean).join(" and ");
+    const top = typeof params.top === "number" && params.top ? params.top : 25;
+    const skip = typeof params.skip === "number" && params.skip ? params.skip : undefined;
     return `/api/v2.0/me/mailfolders/${encodeURIComponent(params.folder as string)}/messages?${query({
-      $top: String(params.top || 25), $skip: params.skip ? String(params.skip) : undefined,
+      $top: String(top), $skip: skip !== undefined ? String(skip) : undefined,
       $orderby: "ReceivedDateTime desc", $select: listFields, $filter: filter || undefined })}`;
   } else if (method === "messages.get") {
     return isId(params.id) ? `/api/v2.0/me/messages/${encodeURIComponent(params.id as string)}?${query({ $select: messageFields })}` : null;

@@ -7,10 +7,10 @@ const plain = { id: "other.read", hosts: ["https://other.example/*"] };
 
 function setup(enabledTools: string[], granted = true, registered: { id: string }[] = []) {
   const data: Record<string, unknown> = { instanceId: "00000000-0000-4000-8000-000000000000", enabledTools };
-  const state = new ProfileState({ get: async () => structuredClone(data), set: async value => { Object.assign(data, value); } });
-  const scripting = { getRegisteredContentScripts: vi.fn(async () => registered), registerContentScripts: vi.fn(async () => {}),
-    unregisterContentScripts: vi.fn(async () => {}) };
-  const permissions = { contains: vi.fn(async () => granted) };
+  const state = new ProfileState({ get: () => Promise.resolve(structuredClone(data)), set: value => { Object.assign(data, value); return Promise.resolve(); } });
+  const scripting = { getRegisteredContentScripts: vi.fn(() => Promise.resolve(registered)), registerContentScripts: vi.fn(() => Promise.resolve()),
+    unregisterContentScripts: vi.fn(() => Promise.resolve()) };
+  const permissions = { contains: vi.fn(() => Promise.resolve(granted)) };
   return { scripts: new PageScripts(state, [hooked, plain], permissions, scripting as never), scripting, data };
 }
 

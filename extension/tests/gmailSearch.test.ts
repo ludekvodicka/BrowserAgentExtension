@@ -1,3 +1,4 @@
+import { runInThisContext } from "node:vm";
 import { JSDOM } from "jsdom";
 import { afterEach, expect, it, vi } from "vitest";
 import { gmailSearch } from "../src/tools/appdata/gmail/gmailSearch.ts";
@@ -14,8 +15,8 @@ const found: GmailSearchPageResult = { kind: "results", range: "1–2 z 2", trun
   { threadId: "thread-f:11", subject: "Faktura", from: ["E.ON <e-bill@eon.cz>"], date: "pá 6. 11. 2026 18:06", snippet: "Vyúčtování", unread: false, hasAttachment: true }] };
 
 function setup(page: GmailSearchPageResult = found, url = "https://mail.google.com/mail/u/0/#inbox") {
-  const get = vi.fn(async (tabId: number) => ({ id: tabId, url, discarded: false }));
-  const executeScript = vi.fn(async (injection: { world?: string; args?: unknown[] }) => [{ result: injection.world === "MAIN" ? tabInfo : page }]);
+  const get = vi.fn((tabId: number) => Promise.resolve({ id: tabId, url, discarded: false }));
+  const executeScript = vi.fn((injection: { world?: string; args?: unknown[] }) => Promise.resolve([{ result: injection.world === "MAIN" ? tabInfo : page }]));
   vi.stubGlobal("chrome", { tabs: { get }, scripting: { executeScript } });
   return { get, executeScript };
 }
@@ -48,7 +49,7 @@ it("refuses a tab that is not Gmail or of another account before it searches", a
 
 it("maps a page timeout to tab_not_ready and contains unknown results", async () => {
   setup({ kind: "timeout" });
-  expect(await gmailSearch.run({ tabId: 5, query: "x" })).toMatchObject({ ok: false, code: "tab_not_ready", message: expect.stringContaining("tab 5") });
+  expect(await gmailSearch.run({ tabId: 5, query: "x" })).toMatchObject({ ok: false, code: "tab_not_ready", message: expect.stringContaining("tab 5") as unknown });
   setup({ kind: "unexpected" } as unknown as GmailSearchPageResult);
   expect(await gmailSearch.run({ tabId: 5, query: "x" })).toMatchObject({ ok: false, code: "extension_error" });
 });
@@ -75,7 +76,8 @@ function gmail(onSearch: string | null, hash = "#inbox") {
       shown.setAttribute("hidden", "");
     main.insertAdjacentHTML("beforeend", onSearch);
   });
-  const run = new Function("document", "location", `return (${gmailSearchPage.toString()});`)(window.document, window.location) as typeof gmailSearchPage;
+  const run = (runInThisContext(`((document, location) => (${gmailSearchPage.toString()}))`) as
+    (...args: unknown[]) => typeof gmailSearchPage)(window.document, window.location);
   return { window, run };
 }
 

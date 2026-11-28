@@ -56,7 +56,7 @@ export async function mountPopup(document: Document, runtime: Pick<typeof chrome
   const enabled = data.profile.tools.filter(tool => tool.enabled).length;
   document.getElementById("fact-tools")!.textContent = `${enabled} of ${data.profile.tools.length}`;
   renderRequests(document, data.log);
-  const status = () => runtime.sendMessage({ op: "status" }).then(status => renderStatus(document, status));
+  const status = () => runtime.sendMessage({ op: "status" }).then((status: StatusData) => renderStatus(document, status));
   await status().catch(() => {});
   const window = document.defaultView;
   if (window) {

@@ -20,10 +20,10 @@ async function setup(options: { panels?: Record<string, PanelMount>; saved?: Rec
   const status: StatusData = { connection: data.connection, facts: [{ label: "Approved sites", value: "4" }, { label: "Debugger", value: "Attached to 1 tab · detaches in 12 s" }],
     switches: { "page-control-trusted": "Debugger: attached" } };
   const saved: Record<string, unknown> = { instanceId: profile.instanceId, ...options.saved };
-  const storage = { get: vi.fn(async () => structuredClone(saved)), set: vi.fn(async (value: Record<string, unknown>) => { Object.assign(saved, value); }) };
-  const runtime = { sendMessage: vi.fn(async request => request.op === "status" ? status : data) } as unknown as Pick<typeof chrome.runtime, "sendMessage">;
-  const openSettings = vi.fn(async () => {});
-  const panels = options.panels ?? { siteAccess: async () => {}, debugAccess: async () => {} };
+  const storage = { get: vi.fn(() => Promise.resolve(structuredClone(saved))), set: vi.fn((value: Record<string, unknown>) => { Object.assign(saved, value); return Promise.resolve(); }) };
+  const runtime = { sendMessage: vi.fn((request: { op?: string }) => Promise.resolve(request.op === "status" ? status : data)) } as unknown as Pick<typeof chrome.runtime, "sendMessage">;
+  const openSettings = vi.fn(() => Promise.resolve());
+  const panels = options.panels ?? { siteAccess: () => Promise.resolve(), debugAccess: () => Promise.resolve() };
   await mountPopup(document, runtime, storage, "node /fixture/cli/browserAgent.ts register", openSettings, panels);
   return { dom, document, saved, runtime, openSettings };
 }
@@ -76,15 +76,17 @@ it("opens the settings page at the log, and at the last used section", async () 
 it("shows the Waiting card only while a panel renders a row, and counts the pending ones", async () => {
   let site: (rows: string[]) => void = () => {};
   const panels: Record<string, PanelMount> = {
-    siteAccess: async (container, onRender) => {
+    siteAccess: (container, onRender) => {
       site = rows => {
         container.innerHTML = rows.join("");
         onRender();
       };
+      return Promise.resolve();
     },
-    debugAccess: async (container, onRender) => {
+    debugAccess: (container, onRender) => {
       container.innerHTML = '<div class="waiting-row" data-pending="debug">Debug access</div>';
       onRender();
+      return Promise.resolve();
     },
   };
   const { document } = await setup({ panels });
@@ -104,5 +106,5 @@ it("shows the Waiting card only while a panel renders a row, and counts the pend
 });
 
 it("refuses a tool group panel that no renderer was registered for", async () => {
-  await expect(setup({ panels: { siteAccess: async () => {} } })).rejects.toThrow("No renderer registered");
+  await expect(setup({ panels: { siteAccess: () => Promise.resolve() } })).rejects.toThrow("No renderer registered");
 });

@@ -12,8 +12,11 @@ await build({ entryPoints: Object.fromEntries([["background", "background"], ["p
   // A release download registers its own host binary; a checkout registers through the CLI.
   define: { REGISTRATION_COMMAND: JSON.stringify(process.env.BROWSER_AGENT_REGISTRATION
     || `node "${fileURLToPath(new URL("cli/browserAgent.ts", root))}" register`) } });
-const manifest = JSON.parse(await readFile(new URL("extension/manifest.json", root), "utf8"));
-manifest.version = JSON.parse(await readFile(new URL("package.json", root), "utf8")).version;
+const manifest = /** @type {{ version: string; action: { default_popup: string } }} */ (
+  JSON.parse(await readFile(new URL("extension/manifest.json", root), "utf8"))
+);
+const pkg = /** @type {{ version: string }} */ (JSON.parse(await readFile(new URL("package.json", root), "utf8")));
+manifest.version = pkg.version;
 manifest.action.default_popup = "popup.html";
 await writeFile(new URL("manifest.json", output), JSON.stringify(manifest, null, 2) + "\n");
 await copyFile(new URL("extension/popup.html", root), new URL("popup.html", output));

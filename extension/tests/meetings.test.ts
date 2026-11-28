@@ -63,12 +63,12 @@ it("caps keys and titles and supplies stable types when optional tab metadata is
 
 it("integrates registry, permission gate, tabs query and quiet logs for all meeting tools", async () => {
   const data: Record<string, unknown> = {};
-  const storage = { get: async () => structuredClone(data), set: async (value: Record<string, unknown>) => { Object.assign(data, value); } };
+  const storage = { get: () => Promise.resolve(structuredClone(data)), set: (value: Record<string, unknown>) => { Object.assign(data, value); return Promise.resolve(); } };
   const state = new ProfileState(storage);
   const log = new RequestLog(storage);
-  const permissions = { contains: vi.fn(async () => true) };
-  const query = vi.fn(async () => [{ id: 7, windowId: 8, title: "Meeting fixture", audible: true, lastAccessed: 100,
-    url: "https://meet.google.com/abc-defg-hij" }]);
+  const permissions = { contains: vi.fn(() => Promise.resolve(true)) };
+  const query = vi.fn(() => Promise.resolve([{ id: 7, windowId: 8, title: "Meeting fixture", audible: true, lastAccessed: 100,
+    url: "https://meet.google.com/abc-defg-hij" }]));
   vi.stubGlobal("chrome", { tabs: { query } });
   const dispatch = createDispatcher(state, log, tools, permissions, { setBadgeText: vi.fn() }, "0.1.0");
   await state.setAgentAccess(true);
@@ -98,14 +98,14 @@ it("integrates registry, permission gate, tabs query and quiet logs for all meet
     const page = { profile: describeProfile(await state.read(), tools, "0.1.0"), sections, groups,
       connection: { state: "connected", error: "" }, log: await log.read() };
     const status = { connection: page.connection, facts: [], switches: {} };
-    await mountSettings(dom.window.document, { sendMessage: vi.fn(async request => request.op === "status" ? status : page) }, storage, { addListener: vi.fn() },
-      { contains: permissions.contains, request: vi.fn(), remove: vi.fn() }, "register", { siteAccess: async () => {}, debugAccess: async () => {} });
+    await mountSettings(dom.window.document, { sendMessage: vi.fn((request: { op?: string }) => Promise.resolve(request.op === "status" ? status : page)) } as unknown as Pick<typeof chrome.runtime, "sendMessage">, storage, { addListener: vi.fn() },
+      { contains: permissions.contains, request: vi.fn(), remove: vi.fn() }, "register", { siteAccess: () => Promise.resolve(), debugAccess: () => Promise.resolve() });
     expect(dom.window.document.querySelector('a[href="#meetings-web"] .name')?.textContent).toBe("Meetings");
     expect(dom.window.document.querySelectorAll('#section-meetings-web [data-tool]')).toHaveLength(3);
   } finally {
     dom.window.close();
   }
-  const manifest = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
+  const manifest = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8")) as { permissions?: string[]; optional_host_permissions?: string[] };
   expect(manifest.permissions).not.toContain("tabs");
   for (const tool of selected)
     expect(manifest.optional_host_permissions).toEqual(expect.arrayContaining(tool.hosts));

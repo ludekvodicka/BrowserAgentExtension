@@ -6,7 +6,8 @@ export async function slackApiPage(teamId: string, method: string,
   try {
     if (location.origin !== "https://app.slack.com")
       return { kind: "extension_error" };
-    const token: unknown = JSON.parse(localStorage.getItem("localConfig_v2") || "{}").teams?.[teamId]?.token;
+    const config = JSON.parse(localStorage.getItem("localConfig_v2") || "{}") as { teams?: Record<string, { token?: unknown }> };
+    const token = config.teams?.[teamId]?.token;
     if (typeof token !== "string" || !token)
       return { kind: "not_signed_in" };
     const form = new FormData();

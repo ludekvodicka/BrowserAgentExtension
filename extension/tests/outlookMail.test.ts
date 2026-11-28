@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { runInThisContext } from "node:vm";
 import { transformSync } from "esbuild";
 import { JSDOM } from "jsdom";
 import { afterEach, expect, it, vi } from "vitest";
@@ -10,8 +11,8 @@ afterEach(() => vi.unstubAllGlobals());
 const list = { method: "messages.list", params: { folder: "inbox", since: "2026-10-28T08:00:00Z", top: 10, unreadOnly: true } };
 
 function setup(...results: OutlookMailPageResult[]) {
-  const query = vi.fn(async () => [{ id: 7 }]);
-  const executeScript = vi.fn(async () => [{ result: results.shift() ?? { kind: "response", status: 200, body: { value: [] } } }]);
+  const query = vi.fn(() => Promise.resolve([{ id: 7 }]));
+  const executeScript = vi.fn(() => Promise.resolve([{ result: results.shift() ?? { kind: "response", status: 200, body: { value: [] } } }]));
   vi.stubGlobal("chrome", { tabs: { query }, scripting: { executeScript } });
   return { query, executeScript };
 }
@@ -45,7 +46,7 @@ it("reads through the first Outlook tab in the main world and returns status and
 it("asks for an open Outlook tab without opening one", async () => {
   const s = setup();
   s.query.mockResolvedValue([]);
-  expect(await outlookMail.run(list)).toMatchObject({ ok: false, code: "tab_missing", message: expect.stringContaining("outlook.cloud.microsoft") });
+  expect(await outlookMail.run(list)).toMatchObject({ ok: false, code: "tab_missing", message: expect.stringContaining("outlook.cloud.microsoft") as unknown });
   expect(s.executeScript).not.toHaveBeenCalled();
 });
 
@@ -68,9 +69,10 @@ it("contains injection failures and unknown page results", async () => {
 
 const authorization = "Bearer invented.outlook-token.signature";
 function page(hook: unknown, response: { status: number; text: string } = { status: 200, text: '{"value":[]}' }, origin = "https://outlook.cloud.microsoft") {
-  const fetcher = vi.fn(async () => ({ status: response.status, text: async () => response.text }));
+  const fetcher = vi.fn(() => Promise.resolve({ status: response.status, text: () => Promise.resolve(response.text) }));
   const scope = hook === undefined ? {} : { [Symbol.for("browserAgent.outlook")]: hook };
-  const run = new Function("window", "fetch", "location", `return (${outlookMailPage.toString()});`)(scope, fetcher, { origin }) as typeof outlookMailPage;
+  const run = (runInThisContext(`((window, fetch, location) => (${outlookMailPage.toString()}))`) as
+    (...args: unknown[]) => typeof outlookMailPage)(scope, fetcher, { origin });
   return { fetcher, run };
 }
 const path = "/api/v2.0/me/messages/AAMk?$select=Id";
@@ -99,7 +101,7 @@ function jwt(aud: string) {
 
 it("hook remembers only the Outlook API authorization from fetch and XHR and keeps page calls working", async () => {
   const dom = new JSDOM("", { runScripts: "outside-only", url: "https://outlook.cloud.microsoft/mail/" });
-  const pageFetch = vi.fn(async () => "page-response");
+  const pageFetch = vi.fn(() => Promise.resolve("page-response"));
   Object.assign(dom.window, { fetch: pageFetch, Headers });
   const code = transformSync(readFileSync(new URL("../src/tools/appdata/outlook/outlookHook.ts", import.meta.url), "utf8"), { loader: "ts" }).code;
   dom.window.eval(code);

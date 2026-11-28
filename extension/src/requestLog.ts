@@ -15,7 +15,7 @@ export class RequestLog {
 
   async read(): Promise<RequestLogEntry[]> {
     const { requestLog } = await this.storage.get("requestLog");
-    return Array.isArray(requestLog) ? requestLog : [];
+    return Array.isArray(requestLog) ? (requestLog as RequestLogEntry[]) : [];
   }
 
   add(entry: RequestLogEntry): Promise<void> {

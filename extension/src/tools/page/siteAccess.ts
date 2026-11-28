@@ -34,7 +34,7 @@ export class SiteAccess {
     this.queue = Promise.resolve();
   }
 
-  private change<T>(update: (sites: SiteRequest[]) => Promise<T>): Promise<T> {
+  private change<T>(update: (sites: SiteRequest[]) => T | Promise<T>): Promise<T> {
     const result = this.queue.then(async () => {
       const sites = await this.read();
       const value = await update(sites);
@@ -87,7 +87,7 @@ export class SiteAccess {
   }
 
   beginApproval(origin: string, id: string | null): Promise<void> {
-    return this.change(async sites => {
+    return this.change(sites => {
       let site = sites.find(item => item.origin === origin);
       if (id !== null && (!site || site.id !== id || site.status !== "pending_approval"))
         throw new Error("This request expired or was replaced. Reopen Page control.");
@@ -117,7 +117,7 @@ export class SiteAccess {
   }
 
   deny(origin: string, id: string): Promise<void> {
-    return this.change(async sites => {
+    return this.change(sites => {
       const site = sites.find(item => item.origin === origin && item.id === id);
       if (site?.status === "pending_approval") {
         site.status = "denied";
@@ -127,7 +127,7 @@ export class SiteAccess {
   }
 
   remove(origin: string): Promise<void> {
-    return this.change(async sites => {
+    return this.change(sites => {
       const index = sites.findIndex(item => item.origin === origin);
       if (index >= 0)
         sites.splice(index, 1);

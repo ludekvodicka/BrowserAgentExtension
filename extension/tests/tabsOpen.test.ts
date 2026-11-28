@@ -4,15 +4,15 @@ import { tabsOpen } from "../src/tools/browser/tabs/tabsOpen.ts";
 afterEach(() => vi.unstubAllGlobals());
 
 function setup() {
-  const create = vi.fn(async (properties: chrome.tabs.CreateProperties) => ({ id: 11, windowId: properties.windowId ?? 5 }));
-  const get = vi.fn(async (windowId: number) => {
+  const create = vi.fn((properties: chrome.tabs.CreateProperties) => Promise.resolve({ id: 11, windowId: properties.windowId ?? 5 }));
+  const get = vi.fn((windowId: number) => {
     if (windowId === 5)
-      return { id: 5, type: "normal" };
+      return Promise.resolve({ id: 5, type: "normal" });
     else if (windowId === 6)
-      return { id: 6, type: "popup" };
-    throw new Error("No window");
+      return Promise.resolve({ id: 6, type: "popup" });
+    return Promise.reject(new Error("No window"));
   });
-  const session = { set: vi.fn(async () => {}) };
+  const session = { set: vi.fn(() => Promise.resolve()) };
   vi.stubGlobal("chrome", { tabs: { create }, windows: { get }, storage: { session } });
   return { create, session };
 }
@@ -36,6 +36,6 @@ it("opens the page in a named window and refuses a window the profile does not h
   expect(await tabsOpen.run({ url: "http://example.com/", windowId: 5 })).toMatchObject({ ok: true, value: { windowId: 5 } });
   expect(s.create).toHaveBeenCalledWith({ url: "http://example.com/", active: true, windowId: 5 });
   for (const windowId of [6, 9])
-    expect(await tabsOpen.run({ url: "http://example.com/", windowId })).toMatchObject({ ok: false, code: "tool_args_invalid", message: expect.stringContaining(`window ${windowId}`) });
+    expect(await tabsOpen.run({ url: "http://example.com/", windowId })).toMatchObject({ ok: false, code: "tool_args_invalid", message: expect.stringContaining(`window ${windowId}`) as unknown });
   expect(s.create).toHaveBeenCalledTimes(1);
 });

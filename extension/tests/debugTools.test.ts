@@ -11,20 +11,22 @@ import { protocolVersion } from "../../shared/protocol.ts";
 
 let data: Record<string, unknown>;
 let badge: string;
+let storageSet: ReturnType<typeof vi.fn>;
 const tabs = [{ id: 7, url: "https://meet.google.com/abc-defg-hij", title: "Meet" }];
 beforeEach(() => {
   data = { instanceId: "00000000-0000-4000-8000-000000000000", agentAccess: true, enabledTools: debugTools.map(tool => tool.id) };
   badge = "";
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-11-01T16:00:00Z"));
+  storageSet = vi.fn((values: Record<string, unknown>) => { Object.assign(data, structuredClone(values)); return Promise.resolve(); });
   vi.stubGlobal("chrome", {
-    storage: { local: { get: vi.fn(async () => structuredClone(data)), set: vi.fn(async values => { Object.assign(data, structuredClone(values)); }) } },
-    cookies: { getAll: vi.fn(async () => [{ name: "secret" }]) },
-    permissions: { contains: vi.fn(async () => true) },
-    action: { setBadgeText: vi.fn(async ({ text }) => { badge = text; }), getBadgeText: vi.fn(async () => badge), openPopup: vi.fn(async () => {}) },
+    storage: { local: { get: vi.fn(() => Promise.resolve(structuredClone(data))), set: storageSet } },
+    cookies: { getAll: vi.fn(() => Promise.resolve([{ name: "secret" }])) },
+    permissions: { contains: vi.fn(() => Promise.resolve(true)) },
+    action: { setBadgeText: vi.fn(({ text }: { text: string }) => { badge = text; return Promise.resolve(); }), getBadgeText: vi.fn(() => Promise.resolve(badge)), openPopup: vi.fn(() => Promise.resolve()) },
     runtime: { getURL: (path: string) => `chrome-extension://fixture/${path}`, id: "fixture" },
-    tabs: { query: vi.fn(async () => tabs), create: vi.fn(), update: vi.fn() },
-    windows: { getAll: vi.fn(async () => { throw new Error("No windows."); }) },
+    tabs: { query: vi.fn(() => Promise.resolve(tabs)), create: vi.fn(), update: vi.fn() },
+    windows: { getAll: vi.fn(() => Promise.reject(new Error("No windows."))) },
   });
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
@@ -103,11 +105,11 @@ it.each([[{}], [{ api: "tabs" }], [{ api: "tabs.query()" }], [{ api: "tabs.query
   [{ api: "tabs.query", extra: 1 }], [{ api: "cookies.getAll" }], [{ api: "storage.local.set", args: [{ debugAccess: {} }] }], [{ api: "tabs.missing" }], [{ api: "nothing.here" }]])("refuses debug call %j", async args => {
   expect(await debugChrome.run(args)).toMatchObject({ ok: false, code: "tool_args_invalid" });
   expect(chrome.cookies.getAll).not.toHaveBeenCalled();
-  expect(chrome.storage.local.set).not.toHaveBeenCalled();
+  expect(storageSet).not.toHaveBeenCalled();
 });
 
-function stubDebugger(response: unknown, attach = vi.fn(async () => {})) {
-  const debuggerApi = { attach, sendCommand: vi.fn(async () => response), detach: vi.fn(async () => {}) };
+function stubDebugger(response: unknown, attach = vi.fn(() => Promise.resolve())) {
+  const debuggerApi = { attach, sendCommand: vi.fn(() => Promise.resolve(response)), detach: vi.fn(() => Promise.resolve()) };
   Object.assign(chrome, { debugger: debuggerApi });
   return debuggerApi;
 }
@@ -133,8 +135,8 @@ it("reports a thrown expression and a refused attach", async () => {
   const api = stubDebugger({ result: { type: "object" }, exceptionDetails: { text: "Uncaught", exception: { description: "ReferenceError: x is not defined" } } });
   expect(await debugEvaluate.run({ tabId: 7, expression: "x" })).toMatchObject({ ok: false, code: "tool_args_invalid", message: "The expression threw: ReferenceError: x is not defined" });
   expect(api.detach).toHaveBeenCalled();
-  const refused = stubDebugger({}, vi.fn(async () => { throw new Error("Another debugger is already attached to the tab with id: 7."); }));
-  expect(await debugEvaluate.run({ tabId: 7, expression: "1" })).toMatchObject({ ok: false, message: expect.stringContaining("Another debugger") });
+  const refused = stubDebugger({}, vi.fn(() => Promise.reject(new Error("Another debugger is already attached to the tab with id: 7."))));
+  expect(await debugEvaluate.run({ tabId: 7, expression: "1" })).toMatchObject({ ok: false, message: expect.stringContaining("Another debugger") as unknown });
   expect(refused.sendCommand).not.toHaveBeenCalled();
   expect(await debugEvaluate.checkAccess!({})).toMatchObject({ ok: false, code: "permission_missing" });
 });

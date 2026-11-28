@@ -58,28 +58,74 @@ export function locatorFrom(args: Record<string, unknown>): PageLocator | ToolFa
   else throw new Error("Unknown locator.");
 }
 
-function commandFrom(operation: "snapshot" | "read" | "act", args: Record<string, unknown>): PageCommand | ToolFailure {
-  if (operation === "snapshot") {
-    const allowed = ["tabId", "limit", "frameId", "role", "query", "selector", "includeRect"];
-    if (Object.keys(args).some(key => !allowed.includes(key)) || args.frameId !== undefined && !integer(args.frameId))
-      return invalid("Snapshot takes tabId and optional limit (1 to 1000), frameId, role, query, selector and includeRect.");
-    const limit = args.limit ?? 100;
-    if (!integer(limit) || (limit as number) < 1 || (limit as number) > 1000)
-      return invalid("limit must be an integer between 1 and 1000.");
-    if (args.role !== undefined && (typeof args.role !== "string" || !args.role || args.role.length > 100))
-      return invalid("role must be a non-empty string, at most 100 characters.");
-    if (args.query !== undefined && (typeof args.query !== "string" || !args.query || args.query.length > 300))
-      return invalid("query must be a non-empty string, at most 300 characters.");
-    if (args.selector !== undefined && (typeof args.selector !== "string" || !args.selector || args.selector.length > 1000))
-      return invalid("selector must be a non-empty CSS selector, at most 1000 characters.");
-    if (args.includeRect !== undefined && typeof args.includeRect !== "boolean")
-      return invalid("includeRect must be a boolean.");
-    return { operation, origins: [], generation: "", limit: limit as number,
-      ...(args.role !== undefined ? { filterRole: args.role } : {}),
-      ...(args.query !== undefined ? { query: args.query } : {}),
-      ...(args.selector !== undefined ? { filterSelector: args.selector } : {}),
-      ...(args.includeRect === true ? { includeRect: true } : {}) };
+function snapshotCommandFrom(args: Record<string, unknown>): PageCommand | ToolFailure {
+  const allowed = ["tabId", "limit", "frameId", "role", "query", "selector", "includeRect"];
+  if (Object.keys(args).some(key => !allowed.includes(key)) || args.frameId !== undefined && !integer(args.frameId))
+    return invalid("Snapshot takes tabId and optional limit (1 to 1000), frameId, role, query, selector and includeRect.");
+  const limit = args.limit ?? 100;
+  if (!integer(limit) || (limit as number) < 1 || (limit as number) > 1000)
+    return invalid("limit must be an integer between 1 and 1000.");
+  if (args.role !== undefined && (typeof args.role !== "string" || !args.role || args.role.length > 100))
+    return invalid("role must be a non-empty string, at most 100 characters.");
+  if (args.query !== undefined && (typeof args.query !== "string" || !args.query || args.query.length > 300))
+    return invalid("query must be a non-empty string, at most 300 characters.");
+  if (args.selector !== undefined && (typeof args.selector !== "string" || !args.selector || args.selector.length > 1000))
+    return invalid("selector must be a non-empty CSS selector, at most 1000 characters.");
+  if (args.includeRect !== undefined && typeof args.includeRect !== "boolean")
+    return invalid("includeRect must be a boolean.");
+  return { operation: "snapshot", origins: [], generation: "", limit: limit as number,
+    ...(args.role !== undefined ? { filterRole: args.role } : {}),
+    ...(args.query !== undefined ? { query: args.query } : {}),
+    ...(args.selector !== undefined ? { filterSelector: args.selector } : {}),
+    ...(args.includeRect === true ? { includeRect: true } : {}) };
+}
+
+function actCommandFrom(command: PageCommand, args: Record<string, unknown>): PageCommand | ToolFailure {
+  if (!command.locator && args.action !== "scroll")
+    return invalid("This action needs a ref, selector, or role and name.");
+  command.action = args.action as PageAction;
+  if (args.newTab !== undefined && (args.action !== "click" || typeof args.newTab !== "boolean"))
+    return invalid("newTab is a boolean option of the click action.");
+  command.newTab = args.newTab;
+  if (args.label !== undefined && (args.action !== "highlight" || typeof args.label !== "string" || args.label.length > 200))
+    return invalid("label is an optional string of the highlight action, at most 200 characters.");
+  command.label = args.label;
+  switch (command.action) {
+    case "fill": case "type":
+      if (typeof args.text !== "string" || args.text.length > 100_000)
+        return invalid("fill/type requires text, at most 100,000 characters.");
+      command.text = args.text;
+      break;
+    case "select":
+      if (!Array.isArray(args.values) || args.values.length > 100 || args.values.some(value => typeof value !== "string" || value.length > 1000))
+        return invalid("select requires values: an array of option values.");
+      command.values = args.values;
+      break;
+    case "check":
+      if (typeof args.checked !== "boolean")
+        return invalid("check requires checked:true or checked:false.");
+      command.checked = args.checked;
+      break;
+    case "press":
+      if (typeof args.key !== "string" || !/^(?:(?:Control|Meta|Alt|Shift)\+)*(?:Enter|Tab|Escape|Backspace|Delete|ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Home|End|[^+])$/.test(args.key))
+        return invalid("press requires a key such as Enter, Escape, Tab or Control+a.");
+      command.key = args.key;
+      break;
+    case "scroll":
+      if (args.x === undefined && args.y === undefined || [args.x ?? 0, args.y ?? 0].some(value => typeof value !== "number" || !Number.isFinite(value) || Math.abs(value) > 100_000))
+        return invalid("scroll requires finite x/y offsets, at most 100,000 pixels.");
+      command.x = args.x as number | undefined;
+      command.y = args.y as number | undefined;
+      break;
+    case "click": case "hover": case "highlight": break;
+    default: return invalid("Unknown action. Use click, fill, type, select, check, press, scroll, hover or highlight.");
   }
+  return command;
+}
+
+function commandFrom(operation: "snapshot" | "read" | "act", args: Record<string, unknown>): PageCommand | ToolFailure {
+  if (operation === "snapshot")
+    return snapshotCommandFrom(args);
   const allowed = ["tabId", "frameId", "ref", "selector", "role", "name",
     ...(operation === "read" ? ["limit", "format"] : ["action", "text", "values", "checked", "key", "x", "y", "newTab", "label"])];
   if (Object.keys(args).some(key => !allowed.includes(key)) || args.frameId !== undefined && !integer(args.frameId))
@@ -95,48 +141,10 @@ function commandFrom(operation: "snapshot" | "read" | "act", args: Record<string
     if (args.format !== undefined && args.format !== "text" && args.format !== "html")
       return invalid("Read format must be text or html.");
     command.format = args.format;
-  } else if (operation === "act") {
-    if (!locator && args.action !== "scroll")
-      return invalid("This action needs a ref, selector, or role and name.");
-    command.action = args.action as PageAction;
-    if (args.newTab !== undefined && (args.action !== "click" || typeof args.newTab !== "boolean"))
-      return invalid("newTab is a boolean option of the click action.");
-    command.newTab = args.newTab;
-    if (args.label !== undefined && (args.action !== "highlight" || typeof args.label !== "string" || args.label.length > 200))
-      return invalid("label is an optional string of the highlight action, at most 200 characters.");
-    command.label = args.label;
-    switch (command.action) {
-      case "fill": case "type":
-        if (typeof args.text !== "string" || args.text.length > 100_000)
-          return invalid("fill/type requires text, at most 100,000 characters.");
-        command.text = args.text;
-        break;
-      case "select":
-        if (!Array.isArray(args.values) || args.values.length > 100 || args.values.some(value => typeof value !== "string" || value.length > 1000))
-          return invalid("select requires values: an array of option values.");
-        command.values = args.values;
-        break;
-      case "check":
-        if (typeof args.checked !== "boolean")
-          return invalid("check requires checked:true or checked:false.");
-        command.checked = args.checked;
-        break;
-      case "press":
-        if (typeof args.key !== "string" || !/^(?:(?:Control|Meta|Alt|Shift)\+)*(?:Enter|Tab|Escape|Backspace|Delete|ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Home|End|[^+])$/.test(args.key))
-          return invalid("press requires a key such as Enter, Escape, Tab or Control+a.");
-        command.key = args.key;
-        break;
-      case "scroll":
-        if (args.x === undefined && args.y === undefined || [args.x ?? 0, args.y ?? 0].some(value => typeof value !== "number" || !Number.isFinite(value) || Math.abs(value) > 100_000))
-          return invalid("scroll requires finite x/y offsets, at most 100,000 pixels.");
-        command.x = args.x as number | undefined;
-        command.y = args.y as number | undefined;
-        break;
-      case "click": case "hover": case "highlight": break;
-      default: return invalid("Unknown action. Use click, fill, type, select, check, press, scroll, hover or highlight.");
-    }
-  } else throw new Error("Unknown page operation.");
-  return command;
+    return command;
+  } else if (operation === "act")
+    return actCommandFrom(command, args);
+  else throw new Error("Unknown page operation.");
 }
 
 export type FrameTarget = { frameId: number; documentId?: string; target: chrome.scripting.InjectionTarget };
@@ -245,19 +253,24 @@ async function runDocument(operation: "snapshot" | "read" | "act", args: unknown
   }
 }
 
-async function runWaitFor(args: unknown): Promise<ToolResult> {
+type WaitForSpec = { state: "visible" | "hidden"; timeoutMs: number; filterFrameId?: number;
+  waitText?: string; filterRole?: string; query?: string; filterSelector?: string };
+
+const nonEmptyString = (value: unknown, max: number): value is string => typeof value === "string" && value.length > 0 && value.length <= max;
+
+function waitForSpecFrom(args: unknown): WaitForSpec | ToolFailure {
   if (!isRecord(args))
     return invalid("Use an argument object.");
   const allowed = ["tabId", "frameId", "text", "role", "query", "selector", "state", "timeoutMs"];
   if (Object.keys(args).some(key => !allowed.includes(key)) || args.frameId !== undefined && !integer(args.frameId))
     return invalid("page.waitFor takes tabId, at least one of text, role, query or selector, and optional frameId, state (visible or hidden) and timeoutMs (100 to 12000).");
-  if (args.text !== undefined && (typeof args.text !== "string" || !args.text || args.text.length > 300))
+  if (args.text !== undefined && !nonEmptyString(args.text, 300))
     return invalid("text must be a non-empty string, at most 300 characters.");
-  if (args.role !== undefined && (typeof args.role !== "string" || !args.role || args.role.length > 100))
+  if (args.role !== undefined && !nonEmptyString(args.role, 100))
     return invalid("role must be a non-empty string, at most 100 characters.");
-  if (args.query !== undefined && (typeof args.query !== "string" || !args.query || args.query.length > 300))
+  if (args.query !== undefined && !nonEmptyString(args.query, 300))
     return invalid("query must be a non-empty string, at most 300 characters.");
-  if (args.selector !== undefined && (typeof args.selector !== "string" || !args.selector || args.selector.length > 1000))
+  if (args.selector !== undefined && !nonEmptyString(args.selector, 1000))
     return invalid("selector must be a non-empty CSS selector, at most 1000 characters.");
   if (args.text === undefined && args.role === undefined && args.query === undefined && args.selector === undefined)
     return invalid("page.waitFor requires at least one of text, role, query or selector.");
@@ -267,6 +280,17 @@ async function runWaitFor(args: unknown): Promise<ToolResult> {
   const timeoutMs = (args.timeoutMs ?? 5000) as number;
   if (!integer(timeoutMs) || timeoutMs < 100 || timeoutMs > 12_000)
     return invalid("timeoutMs must be an integer between 100 and 12000.");
+  return { state, timeoutMs, filterFrameId: args.frameId as number | undefined,
+    ...(args.text !== undefined ? { waitText: args.text } : {}),
+    ...(args.role !== undefined ? { filterRole: args.role } : {}),
+    ...(args.query !== undefined ? { query: args.query } : {}),
+    ...(args.selector !== undefined ? { filterSelector: args.selector } : {}) };
+}
+
+async function runWaitFor(args: unknown): Promise<ToolResult> {
+  const spec = waitForSpecFrom(args);
+  if ("ok" in spec)
+    return spec;
   const selected = await tabFor(args);
   if ("ok" in selected)
     return selected;
@@ -275,7 +299,7 @@ async function runWaitFor(args: unknown): Promise<ToolResult> {
     return missing("Another page operation is running in this tab. Wait for its result before retrying.");
   busy.add(tabId);
   const started = Date.now();
-  const filterFrameId = args.frameId as number | undefined;
+  const { state, timeoutMs, filterFrameId } = spec;
   const target: chrome.scripting.InjectionTarget = filterFrameId === 0 ? { tabId, frameIds: [0] } : { tabId, allFrames: true };
   try {
     while (true) {
@@ -283,10 +307,10 @@ async function runWaitFor(args: unknown): Promise<ToolResult> {
       if ("ok" in current)
         return current;
       const command: PageCommand = { operation: "check", origins: await siteAccess.allowed(), generation: "", limit: 1,
-        ...(args.text !== undefined ? { waitText: args.text } : {}),
-        ...(args.role !== undefined ? { filterRole: args.role } : {}),
-        ...(args.query !== undefined ? { query: args.query } : {}),
-        ...(args.selector !== undefined ? { filterSelector: args.selector } : {}) };
+        ...(spec.waitText !== undefined ? { waitText: spec.waitText } : {}),
+        ...(spec.filterRole !== undefined ? { filterRole: spec.filterRole } : {}),
+        ...(spec.query !== undefined ? { query: spec.query } : {}),
+        ...(spec.filterSelector !== undefined ? { filterSelector: spec.filterSelector } : {}) };
       const results = await chrome.scripting.executeScript({ target, func: pageDocument, args: [command] });
       const badSelector = results.find(item => item.result && !item.result.ok && item.result.code === "tool_args_invalid");
       if (badSelector?.result && !badSelector.result.ok)

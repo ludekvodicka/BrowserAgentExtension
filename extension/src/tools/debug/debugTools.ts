@@ -45,7 +45,7 @@ export const debugChrome: BrowserTool = {
       return invalid(`chrome.${args.api} failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 500)}`);
     }
     try {
-      return { ok: true, value: { api: args.api, result: result === undefined ? null : JSON.parse(JSON.stringify(result)) } };
+      return { ok: true, value: { api: args.api, result: result === undefined ? null : (JSON.parse(JSON.stringify(result)) as unknown) } };
     } catch {
       return invalid(`chrome.${args.api} returned a value that is not JSON.`);
     }

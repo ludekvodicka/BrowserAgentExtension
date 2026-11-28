@@ -11,57 +11,91 @@ const usage = "browser-agent register | list | call <profile> <tool> [--args <js
 const summarizeProfile = (profile: ProfileInfo) => ({ instanceId: profile.instanceId, label: profile.label, extensionVersion: profile.extensionVersion });
 const imageExtensions: Record<string, "image/jpeg" | "image/png"> = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png" };
 
-export async function runCli(argv: string[]): Promise<{ exitCode: number; output: unknown }> {
-  const [command, selector, toolId, ...options] = argv;
-  if ((command === "register" || command === "list") && argv.length !== 1)
+type CallOptions = { out?: string; args?: Record<string, unknown>; caller: string; filePaths: string[] };
+type CliResult = { exitCode: number; output: unknown };
+
+function parseCallOptions(selector: string | undefined, toolId: string | undefined, options: string[]): CallOptions | CliResult {
+  if (!selector || !toolId || options.length % 2)
     return { exitCode: 2, output: { ok: false, code: "usage", message: usage } };
   let out: string | undefined;
   let args: Record<string, unknown> | undefined;
   let caller = "cli";
   const filePaths: string[] = [];
-  if (command === "call") {
-    if (!selector || !toolId || options.length % 2)
+  const seen = new Set<string>();
+  for (let i = 0; i < options.length; i += 2) {
+    const flag = options[i];
+    const value = options[i + 1];
+    if (!value || value.startsWith("--") || seen.has(flag) && flag !== "--file")
       return { exitCode: 2, output: { ok: false, code: "usage", message: usage } };
-    const seen = new Set<string>();
-    for (let i = 0; i < options.length; i += 2) {
-      const flag = options[i];
-      const value = options[i + 1];
-      if (!value || value.startsWith("--") || seen.has(flag) && flag !== "--file")
-        return { exitCode: 2, output: { ok: false, code: "usage", message: usage } };
-      seen.add(flag);
-      if (flag === "--file")
-        filePaths.push(resolve(value));
-      else if (flag === "--out")
-        out = value;
-      else if (flag === "--caller")
-        caller = value;
-      else if (flag === "--args") {
-        try {
-          const parsed: unknown = JSON.parse(value);
-          if (!isRecord(parsed))
-            return { exitCode: 2, output: { ok: false, code: "usage", message: usage } };
-          args = parsed;
-        } catch {
-          return { exitCode: 2, output: { ok: false, code: "usage", message: usage } };
-        }
-      }
-      else return { exitCode: 2, output: { ok: false, code: "usage", message: usage } };
-    }
-    if (caller.length > 128 || toolId.length > 128 || filePaths.length > 20)
-      return { exitCode: 2, output: { ok: false, code: "usage", message: usage } };
-    const sizes = filePaths.map(path => {
+    seen.add(flag);
+    if (flag === "--file")
+      filePaths.push(resolve(value));
+    else if (flag === "--out")
+      out = value;
+    else if (flag === "--caller")
+      caller = value;
+    else if (flag === "--args") {
       try {
-        const stat = statSync(path);
-        return stat.isFile() ? stat.size : null;
+        const parsed: unknown = JSON.parse(value);
+        if (!isRecord(parsed))
+          return { exitCode: 2, output: { ok: false, code: "usage", message: usage } };
+        args = parsed;
       } catch {
-        return null;
+        return { exitCode: 2, output: { ok: false, code: "usage", message: usage } };
       }
-    });
-    const unreadable = filePaths.filter((_, i) => sizes[i] === null);
-    if (unreadable.length)
-      return { exitCode: 2, output: { ok: false, code: "usage", message: `Cannot read --file ${unreadable.join(", ")}.` } };
-    if (sizes.reduce((sum: number, size) => sum + size!, 0) > maxFileBytes)
-      return { exitCode: 2, output: { ok: false, code: "usage", message: "The files of one call may have at most 25 MB together." } };
+    } else return { exitCode: 2, output: { ok: false, code: "usage", message: usage } };
+  }
+  if (caller.length > 128 || toolId.length > 128 || filePaths.length > 20)
+    return { exitCode: 2, output: { ok: false, code: "usage", message: usage } };
+  const sizes = filePaths.map(path => {
+    try {
+      const stat = statSync(path);
+      return stat.isFile() ? stat.size : null;
+    } catch {
+      return null;
+    }
+  });
+  const unreadable = filePaths.filter((_, i) => sizes[i] === null);
+  if (unreadable.length)
+    return { exitCode: 2, output: { ok: false, code: "usage", message: `Cannot read --file ${unreadable.join(", ")}.` } };
+  if (sizes.reduce((sum: number, size) => sum + size!, 0) > maxFileBytes)
+    return { exitCode: 2, output: { ok: false, code: "usage", message: "The files of one call may have at most 25 MB together." } };
+  return { out, args, caller, filePaths };
+}
+
+function writeCallOutput(out: string, summary: ReturnType<typeof summarizeProfile>,
+  response: { value?: unknown; file?: { data: string } }): CliResult {
+  const path = resolve(out);
+  if (response.file !== undefined) {
+    writeFileSync(path, Buffer.from(response.file.data, "base64"), { mode: 0o600 });
+    return { exitCode: 0, output: { ok: true, profile: summary, wrote: path, value: response.value } };
+  }
+  const expectedMime = imageExtensions[extname(path).toLowerCase()];
+  if (expectedMime && isRecord(response.value) && typeof response.value.dataUrl === "string") {
+    const match = /^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(response.value.dataUrl);
+    if (!match)
+      return { exitCode: 3, output: { ok: false, code: "extension_error", message: "The tool returned an unreadable image data URL." } };
+    if (match[1] !== expectedMime)
+      return { exitCode: 3, output: { ok: false, code: "tool_args_invalid",
+        message: `The capture returned ${match[1]}, but --out ends with ${extname(path).toLowerCase()}. Pass format:${match[1] === "image/png" ? '"jpeg"' : '"png"'} or use a matching file extension.` } };
+    writeFileSync(path, Buffer.from(match[2], "base64"), { mode: 0o600 });
+    const metadata = Object.fromEntries(Object.entries(response.value).filter(([key]) => key !== "dataUrl"));
+    return { exitCode: 0, output: { ok: true, profile: summary, wrote: path, value: metadata } };
+  }
+  writeFileSync(path, JSON.stringify(response.value, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
+  return { exitCode: 0, output: { ok: true, profile: summary, wrote: path } };
+}
+
+export async function runCli(argv: string[]): Promise<CliResult> {
+  const [command, selector, toolId, ...options] = argv;
+  if ((command === "register" || command === "list") && argv.length !== 1)
+    return { exitCode: 2, output: { ok: false, code: "usage", message: usage } };
+  let callOptions: CallOptions | undefined;
+  if (command === "call") {
+    const parsed = parseCallOptions(selector, toolId, options);
+    if ("exitCode" in parsed)
+      return parsed;
+    callOptions = parsed;
   } else if (command !== "register" && command !== "list")
     return { exitCode: 2, output: { ok: false, code: "usage", message: usage } };
   try {
@@ -81,6 +115,7 @@ export async function runCli(argv: string[]): Promise<{ exitCode: number; output
     if (command === "list")
       return { exitCode: 0, output: profiles.map(({ profile }) => profile) };
     else if (command === "call") {
+      const { out, args, caller, filePaths } = callOptions!;
       const selected = resolveProfile(profiles, selector);
       if (!selected.ok)
         return { exitCode: 3, output: selected };
@@ -97,28 +132,7 @@ export async function runCli(argv: string[]): Promise<{ exitCode: number; output
       if (!out && (response.file !== undefined || response.profile.tools.find(item => item.id === toolId)?.sensitive !== false))
         return { exitCode: 3, output: { ok: false, code: "output_required", message: "This tool now requires --out <file>. Its value was not printed." } };
       const summary = summarizeProfile(response.profile);
-      if (out) {
-        const path = resolve(out);
-        if (response.file !== undefined) {
-          writeFileSync(path, Buffer.from(response.file.data, "base64"), { mode: 0o600 });
-          return { exitCode: 0, output: { ok: true, profile: summary, wrote: path, value: response.value } };
-        }
-        const expectedMime = imageExtensions[extname(path).toLowerCase()];
-        if (expectedMime && isRecord(response.value) && typeof response.value.dataUrl === "string") {
-          const match = /^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(response.value.dataUrl);
-          if (!match)
-            return { exitCode: 3, output: { ok: false, code: "extension_error", message: "The tool returned an unreadable image data URL." } };
-          if (match[1] !== expectedMime)
-            return { exitCode: 3, output: { ok: false, code: "tool_args_invalid",
-              message: `The capture returned ${match[1]}, but --out ends with ${extname(path).toLowerCase()}. Pass format:${match[1] === "image/png" ? '"jpeg"' : '"png"'} or use a matching file extension.` } };
-          writeFileSync(path, Buffer.from(match[2], "base64"), { mode: 0o600 });
-          const metadata = Object.fromEntries(Object.entries(response.value).filter(([key]) => key !== "dataUrl"));
-          return { exitCode: 0, output: { ok: true, profile: summary, wrote: path, value: metadata } };
-        }
-        writeFileSync(path, JSON.stringify(response.value, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
-        return { exitCode: 0, output: { ok: true, profile: summary, wrote: path } };
-      }
-      return { exitCode: 0, output: { ...response, profile: summary } };
+      return out ? writeCallOutput(out, summary, response) : { exitCode: 0, output: { ...response, profile: summary } };
     } else throw new Error("Unknown command.");
   } catch {
     return { exitCode: 3, output: { ok: false, code: "extension_error", message: "Operation failed. Check registration, the browser profile and any output directory, then try again." } };

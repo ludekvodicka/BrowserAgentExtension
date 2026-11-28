@@ -1,3 +1,4 @@
+import { isRecord } from "../../shared/protocol.ts";
 import type { ProfileInfo } from "../../shared/protocol.ts";
 import { Grants } from "./grants.ts";
 import { connectionText, formatTime, outcomeElement, renderConnection, sectionId, switchKey } from "./pageData.ts";
@@ -234,13 +235,13 @@ export async function mountSettings(document: Document, runtime: Pick<typeof chr
     });
   changes.addListener((changed, area) => {
     if (area === "local" && changed.requestLog) {
-      entries = Array.isArray(changed.requestLog.newValue) ? changed.requestLog.newValue : [];
+      entries = Array.isArray(changed.requestLog.newValue) ? (changed.requestLog.newValue as RequestLogEntry[]) : [];
       showLog();
     }
   });
-  document.getElementById("log-clear")!.addEventListener("click", () => void runtime.sendMessage({ op: "clear-log" }).then(result => {
-    if (result?.error)
-      throw new Error(result.error);
+  document.getElementById("log-clear")!.addEventListener("click", () => void runtime.sendMessage({ op: "clear-log" }).then((result: unknown) => {
+    if (isRecord(result) && result.error)
+      throw new Error(typeof result.error === "string" ? result.error : "Could not clear the request log.");
     entries = [];
     showLog();
     message.textContent = "Request log cleared.";

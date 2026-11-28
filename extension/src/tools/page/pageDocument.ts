@@ -138,39 +138,33 @@ export function pageDocument(command: PageCommand): PageDocumentResult {
     return true;
   }
 
-  if (command.operation === "snapshot" || command.operation === "check") {
-    if (command.filterSelector) {
-      try {
-        document.documentElement.matches(command.filterSelector);
-      } catch {
-        return fail("tool_args_invalid", "Invalid CSS selector.");
-      }
+  function runCheck(): PageDocumentResult {
+    if (command.waitText && !command.filterRole && !command.query && !command.filterSelector) {
+      const text = visibleText(document.body ?? document.documentElement);
+      const matched = text.toLowerCase().includes(command.waitText.toLowerCase());
+      return { ok: true, matched, ...(matched ? { match: command.waitText } : {}), origin: documentOrigin };
     }
-    if (command.operation === "check") {
-      if (command.waitText && !command.filterRole && !command.query && !command.filterSelector) {
-        const text = visibleText(document.body ?? document.documentElement);
-        const matched = text.toLowerCase().includes(command.waitText.toLowerCase());
-        return { ok: true, matched, ...(matched ? { match: command.waitText } : {}), origin: documentOrigin };
-      }
-      const scanned = scan(document);
-      const waitNeedle = command.waitText?.toLowerCase();
-      for (const element of scanned.elements) {
-        if (!visible(element))
-          continue;
-        const elementRole = role(element);
-        if (!elementRole && !command.filterSelector)
-          continue;
-        const entryName = name(element);
-        const entryValue = valueOf(element);
-        const entryPlaceholder = placeholderOf(element);
-        if (!matchesFilter(element, elementRole, entryName, entryValue, entryPlaceholder))
-          continue;
-        if (waitNeedle && !visibleText(element).toLowerCase().includes(waitNeedle) && !entryName.toLowerCase().includes(waitNeedle))
-          continue;
-        return { ok: true, matched: true, match: `${elementRole || element.tagName.toLowerCase()} "${entryName.slice(0, 80)}"`, origin: documentOrigin };
-      }
-      return { ok: true, matched: false, origin: documentOrigin };
+    const scanned = scan(document);
+    const waitNeedle = command.waitText?.toLowerCase();
+    for (const element of scanned.elements) {
+      if (!visible(element))
+        continue;
+      const elementRole = role(element);
+      if (!elementRole && !command.filterSelector)
+        continue;
+      const entryName = name(element);
+      const entryValue = valueOf(element);
+      const entryPlaceholder = placeholderOf(element);
+      if (!matchesFilter(element, elementRole, entryName, entryValue, entryPlaceholder))
+        continue;
+      if (waitNeedle && !visibleText(element).toLowerCase().includes(waitNeedle) && !entryName.toLowerCase().includes(waitNeedle))
+        continue;
+      return { ok: true, matched: true, match: `${elementRole || element.tagName.toLowerCase()} "${entryName.slice(0, 80)}"`, origin: documentOrigin };
     }
+    return { ok: true, matched: false, origin: documentOrigin };
+  }
+
+  function runSnapshot(): PageDocumentResult {
     const refs = new Map<string, Element>();
     const entries: PageElement[] = [];
     const scanned = scan(document);
@@ -222,8 +216,7 @@ export function pageDocument(command: PageCommand): PageDocumentResult {
       history.delete(history.keys().next().value!);
     context.__browserAgentSnapshots = history;
     return { ok: true, elements: entries, truncated, origin: documentOrigin };
-  } else if (command.operation !== "read" && command.operation !== "act" && command.operation !== "locate" && command.operation !== "verify")
-    throw new Error("Unknown page operation.");
+  }
 
   type Pointer = { nonce: string; target: Element; hit: Element | null; listener: (event: MouseEvent) => void };
   const pointerContext = globalThis as typeof globalThis & { __browserAgentPointer?: Pointer };
@@ -245,7 +238,8 @@ export function pageDocument(command: PageCommand): PageDocumentResult {
     }
     return hit;
   };
-  if (command.operation === "verify") {
+
+  function runVerify(): PageDocumentResult {
     const pointer = pointerContext.__browserAgentPointer;
     if (!pointer || pointer.nonce !== command.nonce)
       return fail("tab_not_ready", "The pointer check of this operation is missing. Retry the action.");
@@ -257,68 +251,75 @@ export function pageDocument(command: PageCommand): PageDocumentResult {
       : `No trusted pointer event reached ${describe(pointer.target)}; nothing was pressed. Another frame or overlay may cover it.`);
   }
 
-  const locator = command.locator;
-  let target: Element | undefined;
-  if (locator?.ref) {
-    const snapshot = context.__browserAgentSnapshots?.get(command.generation);
-    if (!snapshot || snapshot.url !== location.href || snapshot.root !== document.documentElement)
-      return fail("tab_not_ready", "Stale element ref. Take a new page.snapshot before using refs.");
-    target = snapshot.refs.get(locator.ref);
-    if (!target?.isConnected)
-      return fail("tab_not_ready", "Stale or missing element ref. Take a new page.snapshot.");
-  } else if (locator) {
-    let matches: Element[];
-    try {
-      const scanned = scan(document);
-      if (scanned.truncated)
-        return fail("tab_not_ready", "The DOM scan was truncated; locator uniqueness cannot be established. Use a snapshot ref.");
-      matches = scanned.elements.filter(element => visible(element) && (locator.selector ? element.matches(locator.selector)
-        : role(element) === locator.role && name(element) === locator.name));
-    } catch {
-      return fail("tool_args_invalid", "Invalid CSS selector.");
-    }
-    if (matches.length !== 1)
-      return fail("tab_not_ready", `Locator matches ${matches.length} visible elements; use a unique ref from page.snapshot.`);
-    target = matches[0];
-  } else if (command.at && command.operation === "locate")
-    target = deepHit(command.at.x, command.at.y) ?? undefined;
-  else target = document.body;
-  if (!target && command.at)
-    return fail("tab_not_ready", "Nothing is drawn at that point of the page. Take a new page.capture and choose the point again.");
-  // The element at a point is drawn there by definition, even when aria-hidden hides it from snapshots.
-  if (!target || !command.at && !visible(target))
-    return fail("tab_not_ready", "The element is not visible. Take a new snapshot after the page is ready.");
+  function resolveTarget(): Element | PageDocumentResult {
+    const locator = command.locator;
+    let target: Element | undefined;
+    if (locator?.ref) {
+      const snapshot = context.__browserAgentSnapshots?.get(command.generation);
+      if (!snapshot || snapshot.url !== location.href || snapshot.root !== document.documentElement)
+        return fail("tab_not_ready", "Stale element ref. Take a new page.snapshot before using refs.");
+      target = snapshot.refs.get(locator.ref);
+      if (!target?.isConnected)
+        return fail("tab_not_ready", "Stale or missing element ref. Take a new page.snapshot.");
+    } else if (locator) {
+      let matches: Element[];
+      try {
+        const scanned = scan(document);
+        if (scanned.truncated)
+          return fail("tab_not_ready", "The DOM scan was truncated; locator uniqueness cannot be established. Use a snapshot ref.");
+        matches = scanned.elements.filter(element => visible(element) && (locator.selector ? element.matches(locator.selector)
+          : role(element) === locator.role && name(element) === locator.name));
+      } catch {
+        return fail("tool_args_invalid", "Invalid CSS selector.");
+      }
+      if (matches.length !== 1)
+        return fail("tab_not_ready", `Locator matches ${matches.length} visible elements; use a unique ref from page.snapshot.`);
+      target = matches[0];
+    } else if (command.at && command.operation === "locate")
+      target = deepHit(command.at.x, command.at.y) ?? undefined;
+    else target = document.body;
+    if (!target && command.at)
+      return fail("tab_not_ready", "Nothing is drawn at that point of the page. Take a new page.capture and choose the point again.");
+    // The element at a point is drawn there by definition, even when aria-hidden hides it from snapshots.
+    if (!target || !command.at && !visible(target))
+      return fail("tab_not_ready", "The element is not visible. Take a new snapshot after the page is ready.");
+    return target;
+  }
 
-  if (command.operation === "locate") {
+  function prepareFocus(target: HTMLElement | SVGElement): PageDocumentResult {
+    let focusTarget: Element = target;
+    const isEditableRole = ["textbox", "searchbox", "combobox", "spinbutton"].includes(role(target));
+    if (command.prepare === "select" && !(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLElement && target.isContentEditable) && isEditableRole) {
+      const inner = [...target.querySelectorAll('input, textarea, [contenteditable="true"], [contenteditable=""]')].filter(visible);
+      if (inner.length === 1)
+        focusTarget = inner[0];
+    }
+    (focusTarget as HTMLElement).focus();
+    let active: Element | null = document.activeElement;
+    while (active?.shadowRoot?.activeElement)
+      active = active.shadowRoot.activeElement;
+    if (!active || !within(target, active) && !within(active, target))
+      return fail("tab_not_ready", "The element does not take keyboard focus. Click it with page.input first, then type without a locator.");
+    if (command.prepare === "select") {
+      if (focusTarget instanceof HTMLInputElement || focusTarget instanceof HTMLTextAreaElement)
+        focusTarget.select();
+      else if (focusTarget instanceof HTMLElement && focusTarget.isContentEditable) {
+        const range = document.createRange();
+        range.selectNodeContents(focusTarget);
+        getSelection()?.removeAllRanges();
+        getSelection()?.addRange(range);
+      } else if (!isEditableRole)
+        return fail("tab_not_ready", "fill needs a text field or an editable element.");
+    }
+    return { ok: true, status: "focused", hidden: document.visibilityState === "hidden" };
+  }
+
+  function runLocate(target: Element): PageDocumentResult {
     if (!(target instanceof HTMLElement || target instanceof SVGElement) || target.matches(":disabled") || target.getAttribute("aria-disabled") === "true")
       return fail("tab_not_ready", "The element cannot be operated or is disabled.");
-    if (command.prepare === "focus" || command.prepare === "select") {
-      let focusTarget: Element = target;
-      const isEditableRole = ["textbox", "searchbox", "combobox", "spinbutton"].includes(role(target));
-      if (command.prepare === "select" && !(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLElement && target.isContentEditable) && isEditableRole) {
-        const inner = [...target.querySelectorAll('input, textarea, [contenteditable="true"], [contenteditable=""]')].filter(visible);
-        if (inner.length === 1)
-          focusTarget = inner[0];
-      }
-      (focusTarget as HTMLElement).focus();
-      let active: Element | null = document.activeElement;
-      while (active?.shadowRoot?.activeElement)
-        active = active.shadowRoot.activeElement;
-      if (!active || !within(target, active) && !within(active, target))
-        return fail("tab_not_ready", "The element does not take keyboard focus. Click it with page.input first, then type without a locator.");
-      if (command.prepare === "select") {
-        if (focusTarget instanceof HTMLInputElement || focusTarget instanceof HTMLTextAreaElement)
-          focusTarget.select();
-        else if (focusTarget instanceof HTMLElement && focusTarget.isContentEditable) {
-          const range = document.createRange();
-          range.selectNodeContents(focusTarget);
-          getSelection()?.removeAllRanges();
-          getSelection()?.addRange(range);
-        } else if (!isEditableRole)
-          return fail("tab_not_ready", "fill needs a text field or an editable element.");
-      }
-      return { ok: true, status: "focused", hidden: document.visibilityState === "hidden" };
-    } else if (command.prepare !== "pointer")
+    if (command.prepare === "focus" || command.prepare === "select")
+      return prepareFocus(target);
+    else if (command.prepare !== "pointer")
       throw new Error("Unknown prepare step.");
     const watch = (point: { x: number; y: number }): PageDocumentResult => {
       const previous = pointerContext.__browserAgentPointer;
@@ -361,7 +362,7 @@ export function pageDocument(command: PageCommand): PageDocumentResult {
     return fail("tab_not_ready", `${describe(covering)} covers ${describe(target)}. Close what covers it or scroll, then retry.`);
   }
 
-  if (command.operation === "read") {
+  function runRead(target: Element): PageDocumentResult {
     let content: string;
     if (command.format === "html") {
       const clone = target.cloneNode(true) as Element;
@@ -379,8 +380,7 @@ export function pageDocument(command: PageCommand): PageDocumentResult {
     return { ok: true, content: content.slice(0, command.limit), truncated: content.length > command.limit };
   }
 
-  // Highlight only shows the user an element, so it also marks disabled controls.
-  if (command.action === "highlight") {
+  function runHighlight(target: Element): PageDocumentResult {
     for (const previous of document.querySelectorAll("[data-browser-agent-highlight]"))
       previous.remove();
     target.scrollIntoView?.({ block: "center", inline: "nearest" });
@@ -412,27 +412,25 @@ export function pageDocument(command: PageCommand): PageDocumentResult {
     return { ok: true, status: "highlighted" };
   }
 
-  if (!(target instanceof HTMLElement) || target.matches(":disabled") || target.getAttribute("aria-disabled") === "true")
-    return fail("tab_not_ready", "The element cannot be operated or is disabled.");
-
-  function insert(text: string, replace: boolean): boolean {
-    target!.scrollIntoView?.({ block: "nearest" });
-    (target as HTMLElement).focus();
+  function insert(target: HTMLElement, text: string, replace: boolean): boolean {
+    target.scrollIntoView?.({ block: "nearest" });
+    target.focus();
     if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
       if (target.readOnly || target instanceof HTMLInputElement && !["text", "search", "email", "url", "tel", "password", "number"].includes(target.type))
         return false;
       const start = replace ? 0 : target.selectionStart ?? target.value.length;
       const end = replace ? target.value.length : target.selectionEnd ?? target.value.length;
       const next = target.value.slice(0, start) + text + target.value.slice(end);
-      const setter = Object.getOwnPropertyDescriptor(target instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype, "value")!.set!;
-      setter.call(target, next);
+      const descriptor: { set?: (this: Element, value: string) => void } | undefined =
+        Object.getOwnPropertyDescriptor(target instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype, "value");
+      descriptor!.set!.call(target, next);
       if (target.selectionStart !== null)
         target.setSelectionRange(start + text.length, start + text.length);
       target.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText", data: text }));
       target.dispatchEvent(new Event("change", { bubbles: true }));
       return true;
     }
-    if (target instanceof HTMLElement && target.isContentEditable) {
+    if (target.isContentEditable) {
       const selection = getSelection();
       const range = document.createRange();
       range.selectNodeContents(target);
@@ -444,88 +442,145 @@ export function pageDocument(command: PageCommand): PageDocumentResult {
     }
     return false;
   }
-  switch (command.action) {
-    case "click": {
-      if (!command.newTab) {
-        target.click();
-        break;
-      }
-      // The extension opens the link itself: a synthetic Ctrl+click is untrusted, so the popup blocker stops it.
-      const link = target.closest("a[href], area[href]") as HTMLAnchorElement | HTMLAreaElement | null;
-      if (!link || !["http:", "https:"].includes(link.protocol))
-        return fail("tool_args_invalid", "newTab needs a link with an http(s) address. This element is not such a link; click it without newTab.");
-      return { ok: true, status: "link", url: link.href };
+
+  function applyTextKey(target: HTMLInputElement | HTMLTextAreaElement, key: string, options: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }): boolean {
+    if (key.toLowerCase() === "a" && (options.ctrlKey || options.metaKey)) {
+      target.select();
+      return true;
     }
-    case "fill": case "type":
-      if (!insert(command.text!, command.action === "fill"))
-        return fail("tab_not_ready", "This is not an editable text field, or the editor refused text insertion.");
-      break;
-    case "select":
-      if (!(target instanceof HTMLSelectElement) || !target.multiple && command.values!.length !== 1)
-        return fail("tool_args_invalid", "Select needs a select element and one value unless it allows multiple values.");
-      if (command.values!.some(value => ![...target.options].some(option => option.value === value && !option.disabled)))
-        return fail("tool_args_invalid", "A requested option is absent or disabled.");
-      for (const option of target.options)
-        option.selected = command.values!.includes(option.value);
-      target.dispatchEvent(new Event("input", { bubbles: true }));
-      target.dispatchEvent(new Event("change", { bubbles: true }));
-      break;
-    case "check":
-      if (!(target instanceof HTMLInputElement) || !["checkbox", "radio"].includes(target.type) || target.type === "radio" && !command.checked)
-        return fail("tool_args_invalid", "Check needs a checkbox, or a radio with checked:true.");
-      if (target.checked !== command.checked)
+    if (["Backspace", "Delete"].includes(key)) {
+      const start = target.selectionStart;
+      const end = target.selectionEnd;
+      if (start !== null && end !== null) {
+        target.setSelectionRange(start === end && key === "Backspace" ? Math.max(0, start - 1) : start,
+          start === end && key === "Delete" ? Math.min(target.value.length, end + 1) : end);
+        insert(target, "", false);
+      }
+      return true;
+    }
+    if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(key)) {
+      const start = target.selectionStart;
+      if (start !== null) {
+        const position = key === "Home" ? 0 : key === "End" ? target.value.length : Math.max(0, Math.min(target.value.length, start + (key === "ArrowLeft" ? -1 : 1)));
+        target.setSelectionRange(options.shiftKey ? start : position, position);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function runPress(target: HTMLElement): void {
+    target.focus();
+    const parts = command.key!.split("+");
+    const key = parts.at(-1)!;
+    const options = { key, bubbles: true, composed: true, cancelable: true, ctrlKey: parts.includes("Control"),
+      metaKey: parts.includes("Meta"), altKey: parts.includes("Alt"), shiftKey: parts.includes("Shift") };
+    const accepted = target.dispatchEvent(new KeyboardEvent("keydown", options));
+    if (accepted) {
+      if ((key === "Enter" || key === " ") && (target instanceof HTMLButtonElement || target instanceof HTMLAnchorElement))
         target.click();
-      if (target.checked !== command.checked)
-        return fail("tab_not_ready", "The page did not accept the checked state.");
-      break;
-    case "press": {
-      target.focus();
-      const parts = command.key!.split("+");
-      const key = parts.at(-1)!;
-      const options = { key, bubbles: true, composed: true, cancelable: true, ctrlKey: parts.includes("Control"),
-        metaKey: parts.includes("Meta"), altKey: parts.includes("Alt"), shiftKey: parts.includes("Shift") };
-      const accepted = target.dispatchEvent(new KeyboardEvent("keydown", options));
-      if (accepted && (key === "Enter" || key === " ") && (target instanceof HTMLButtonElement || target instanceof HTMLAnchorElement))
-        target.click();
-      else if (accepted && key === "Enter" && (target instanceof HTMLTextAreaElement || target.isContentEditable))
-        insert("\n", false);
-      else if (accepted && key.toLowerCase() === "a" && (options.ctrlKey || options.metaKey) && (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement))
-        target.select();
-      else if (accepted && ["Backspace", "Delete"].includes(key) && (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) {
-        const start = target.selectionStart;
-        const end = target.selectionEnd;
-        if (start !== null && end !== null) {
-          target.setSelectionRange(start === end && key === "Backspace" ? Math.max(0, start - 1) : start,
-            start === end && key === "Delete" ? Math.min(target.value.length, end + 1) : end);
-          insert("", false);
-        }
-      } else if (accepted && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(key) && (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) {
-        const start = target.selectionStart;
-        if (start !== null) {
-          const position = key === "Home" ? 0 : key === "End" ? target.value.length : Math.max(0, Math.min(target.value.length, start + (key === "ArrowLeft" ? -1 : 1)));
-          target.setSelectionRange(options.shiftKey ? start : position, position);
-        }
-      } else if (accepted && key === "Tab") {
+      else if (key === "Enter" && (target instanceof HTMLTextAreaElement || target.isContentEditable))
+        insert(target, "\n", false);
+      else if ((target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) && applyTextKey(target, key, options)) {
+        // Handled by applyTextKey.
+      } else if (key === "Tab") {
         const focusable = scan(document).elements.filter(element => element instanceof HTMLElement && element.tabIndex >= 0 && visible(element) && !element.matches(":disabled"));
         const index = focusable.indexOf(target);
         (focusable[(index + (options.shiftKey ? -1 : 1) + focusable.length) % focusable.length] as HTMLElement | undefined)?.focus();
-      }
-      else if (accepted && key.length === 1 && !options.ctrlKey && !options.metaKey && !options.altKey)
-        insert(key, false);
-      target.dispatchEvent(new KeyboardEvent("keyup", options));
-      break;
+      } else if (key.length === 1 && !options.ctrlKey && !options.metaKey && !options.altKey)
+        insert(target, key, false);
     }
-    case "scroll":
-      if (locator)
-        target.scrollBy({ left: command.x ?? 0, top: command.y ?? 0, behavior: "instant" });
-      else window.scrollBy({ left: command.x ?? 0, top: command.y ?? 0, behavior: "instant" });
-      break;
-    case "hover":
-      target.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, composed: true, pointerType: "mouse" }));
-      target.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, composed: true }));
-      target.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
-      break;
-    default: throw new Error("Unknown page action.");
+    target.dispatchEvent(new KeyboardEvent("keyup", options));
   }
-  return { ok: true, status: "acted" };
+
+  function runSelect(target: HTMLElement): PageDocumentResult | null {
+    if (!(target instanceof HTMLSelectElement) || !target.multiple && command.values!.length !== 1)
+      return fail("tool_args_invalid", "Select needs a select element and one value unless it allows multiple values.");
+    if (command.values!.some(value => ![...target.options].some(option => option.value === value && !option.disabled)))
+      return fail("tool_args_invalid", "A requested option is absent or disabled.");
+    for (const option of target.options)
+      option.selected = command.values!.includes(option.value);
+    target.dispatchEvent(new Event("input", { bubbles: true }));
+    target.dispatchEvent(new Event("change", { bubbles: true }));
+    return null;
+  }
+
+  function runAct(target: Element): PageDocumentResult {
+    // Highlight only shows the user an element, so it also marks disabled controls.
+    if (command.action === "highlight")
+      return runHighlight(target);
+    if (!(target instanceof HTMLElement) || target.matches(":disabled") || target.getAttribute("aria-disabled") === "true")
+      return fail("tab_not_ready", "The element cannot be operated or is disabled.");
+    switch (command.action) {
+      case "click": {
+        if (!command.newTab) {
+          target.click();
+          break;
+        }
+        // The extension opens the link itself: a synthetic Ctrl+click is untrusted, so the popup blocker stops it.
+        const link = target.closest<HTMLAnchorElement | HTMLAreaElement>("a[href], area[href]");
+        if (!link || !["http:", "https:"].includes(link.protocol))
+          return fail("tool_args_invalid", "newTab needs a link with an http(s) address. This element is not such a link; click it without newTab.");
+        return { ok: true, status: "link", url: link.href };
+      }
+      case "fill": case "type":
+        if (!insert(target, command.text!, command.action === "fill"))
+          return fail("tab_not_ready", "This is not an editable text field, or the editor refused text insertion.");
+        break;
+      case "select": {
+        const failed = runSelect(target);
+        if (failed)
+          return failed;
+        break;
+      }
+      case "check":
+        if (!(target instanceof HTMLInputElement) || !["checkbox", "radio"].includes(target.type) || target.type === "radio" && !command.checked)
+          return fail("tool_args_invalid", "Check needs a checkbox, or a radio with checked:true.");
+        if (target.checked !== command.checked)
+          target.click();
+        if (target.checked !== command.checked)
+          return fail("tab_not_ready", "The page did not accept the checked state.");
+        break;
+      case "press":
+        runPress(target);
+        break;
+      case "scroll":
+        if (command.locator)
+          target.scrollBy({ left: command.x ?? 0, top: command.y ?? 0, behavior: "instant" });
+        else window.scrollBy({ left: command.x ?? 0, top: command.y ?? 0, behavior: "instant" });
+        break;
+      case "hover":
+        target.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, composed: true, pointerType: "mouse" }));
+        target.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, composed: true }));
+        target.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
+        break;
+      default: throw new Error("Unknown page action.");
+    }
+    return { ok: true, status: "acted" };
+  }
+
+  if (command.operation === "snapshot" || command.operation === "check") {
+    if (command.filterSelector) {
+      try {
+        document.documentElement.matches(command.filterSelector);
+      } catch {
+        return fail("tool_args_invalid", "Invalid CSS selector.");
+      }
+    }
+    return command.operation === "check" ? runCheck() : runSnapshot();
+  } else if (command.operation === "verify")
+    return runVerify();
+  else if (command.operation !== "read" && command.operation !== "act" && command.operation !== "locate")
+    throw new Error("Unknown page operation.");
+
+  const resolved = resolveTarget();
+  if ("ok" in resolved)
+    return resolved;
+  if (command.operation === "locate")
+    return runLocate(resolved);
+  else if (command.operation === "read")
+    return runRead(resolved);
+  else if (command.operation === "act")
+    return runAct(resolved);
+  else throw new Error("Unknown page operation.");
 }

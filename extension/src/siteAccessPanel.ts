@@ -1,3 +1,4 @@
+import { isRecord } from "../../shared/protocol.ts";
 import { hostPattern, webOrigin } from "./tools/page/siteAccess.ts";
 import type { SiteRequest } from "./tools/page/siteAccess.ts";
 import type { PanelView } from "./pageData.ts";
@@ -17,9 +18,9 @@ export async function mountSiteAccess(document: Document, container: HTMLElement
   let renderedData = "";
   const message = document.getElementById("message")!;
   async function send(action: string, fields: Record<string, unknown> = {}) {
-    const result = await runtime.sendMessage({ op: "site-access", action, ...fields });
-    if (!result || result.error)
-      throw new Error(result?.error || "Cannot read site access.");
+    const result: unknown = await runtime.sendMessage({ op: "site-access", action, ...fields });
+    if (!isRecord(result) || result.error)
+      throw new Error(isRecord(result) && typeof result.error === "string" && result.error ? result.error : "Cannot read site access.");
     return result as { sites: SiteRequest[]; currentOrigin: string | null };
   }
   function run(action: () => Promise<unknown>): void {

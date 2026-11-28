@@ -1,3 +1,4 @@
+import { runInThisContext } from "node:vm";
 import { JSDOM } from "jsdom";
 import { expect, it } from "vitest";
 import { gmailComposePage } from "../src/tools/appdata/gmail/gmailComposePage.ts";
@@ -42,8 +43,8 @@ function page(recipient: string, html = conversation) {
     editor!.textContent += command === "insertText" ? value! : "\n";
     return true;
   };
-  const run = new Function("document", "window", "MouseEvent", "getSelection", "CSS", `return (${gmailComposePage.toString()});`)(
-    document, window, window.MouseEvent, () => window.getSelection(), { escape: (value: string) => value }) as typeof gmailComposePage;
+  const run = (runInThisContext(`((document, window, MouseEvent, getSelection, CSS) => (${gmailComposePage.toString()}))`) as
+    (...args: unknown[]) => typeof gmailComposePage)(document, window, window.MouseEvent, () => window.getSelection(), { escape: (value: string) => value });
   return { run, pressed, document, editor: () => editor, onPress: (id: string, handler: (target: HTMLElement) => void) => handlers.set(id, handler) };
 }
 

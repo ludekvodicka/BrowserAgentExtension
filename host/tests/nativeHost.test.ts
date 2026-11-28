@@ -57,7 +57,7 @@ function client(pipe: string, version = protocolVersion, request: object = { op:
     socket.on("data", chunk => {
       chunks.push(chunk);
       if (chunk.includes(10))
-        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")) as { ok: boolean; code?: string; value?: unknown; file?: { data: string } });
     });
     socket.on("error", reject);
   });
@@ -69,7 +69,7 @@ function host(hostOrigin = origin) {
   const child = spawn(hostBinary(), [hostOrigin], { stdio: "pipe" });
   cleanups.push(() => child.kill());
   let stderr = "";
-  child.stderr.on("data", chunk => stderr += chunk.toString());
+  child.stderr.on("data", (chunk: Buffer) => stderr += chunk.toString());
   return { child, next: messages(child.stdout), exited: once(child, "exit"), stderr: () => stderr };
 }
 
@@ -211,7 +211,7 @@ it("exits 1 on an unexpected native message", async () => {
 it.each(["origin", "oversize"])("rejects %s with exit 1 and no output", async mode => {
   const h = host(mode === "origin" ? "chrome-extension://invalid/" : origin);
   let stdout = "";
-  h.child.stdout.on("data", chunk => stdout += chunk.toString());
+  h.child.stdout.on("data", (chunk: Buffer) => stdout += chunk.toString());
   if (mode === "oversize") {
     const header = Buffer.alloc(4);
     header.writeUInt32LE(maxMessageBytes + 1);

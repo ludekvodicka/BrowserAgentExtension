@@ -1,3 +1,4 @@
+import { runInThisContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
 import { protocolVersion } from "../../shared/protocol.ts";
 import { createDispatcher } from "../src/dispatcher.ts";
@@ -13,8 +14,8 @@ afterEach(() => vi.unstubAllGlobals());
 const args = { teamId: "TFIXTURE1", method: "conversations.info", params: { channel: "CFIXTURE1" } };
 
 function setup(result: SlackApiPageResult = { kind: "response", status: 200, body: { ok: true, channel: { name: "fixture-channel" } } }) {
-  const query = vi.fn(async () => [{ id: 7 }, { id: 8 }]);
-  const executeScript = vi.fn(async () => [{ result }]);
+  const query = vi.fn(() => Promise.resolve([{ id: 7 }, { id: 8 }]));
+  const executeScript = vi.fn(() => Promise.resolve([{ result }]));
   vi.stubGlobal("chrome", { tabs: { query }, scripting: { executeScript } });
   return { query, executeScript };
 }
@@ -42,7 +43,7 @@ it.each(["conversations.history", "conversations.replies", "conversations.info",
 it("requests an open Slack tab without opening one", async () => {
   const s = setup();
   s.query.mockResolvedValue([]);
-  expect(await slackApi.run(args)).toMatchObject({ code: "tab_missing", message: expect.stringContaining("app.slack.com") });
+  expect(await slackApi.run(args)).toMatchObject({ code: "tab_missing", message: expect.stringContaining("app.slack.com") as unknown });
   expect(s.executeScript).not.toHaveBeenCalled();
 });
 
@@ -71,8 +72,9 @@ it.each([{ ok: false, error: "channel_not_found" }, { ok: false, error: "ratelim
 function pageFixture(body: unknown = { ok: true, messages: [] }, retryAfter: string | null = null) {
   const token = "invented-slack-token";
   const storage = { getItem: vi.fn(() => JSON.stringify({ teams: { TFIXTURE1: { token } } })) };
-  const fetcher = vi.fn(async () => ({ status: 200, headers: new Headers(retryAfter === null ? {} : { "retry-after": retryAfter }), json: async () => body }));
-  const run = new Function("localStorage", "fetch", "FormData", "location", `return (${slackApiPage.toString()});`)(storage, fetcher, FormData, { origin: "https://app.slack.com" }) as typeof slackApiPage;
+  const fetcher = vi.fn(() => Promise.resolve({ status: 200, headers: new Headers(retryAfter === null ? {} : { "retry-after": retryAfter }), json: () => Promise.resolve(body) }));
+  const run = (runInThisContext(`((localStorage, fetch, FormData, location) => (${slackApiPage.toString()}))`) as
+    (...args: unknown[]) => typeof slackApiPage)(storage, fetcher, FormData, { origin: "https://app.slack.com" });
   return { token, storage, fetcher, run };
 }
 
@@ -80,7 +82,7 @@ it("serialized page function posts one same-origin form without returning the to
   const p = pageFixture({ ok: true, messages: [{ text: "fixture" }] }, "17");
   const result = await p.run(args.teamId, "conversations.history", { channel: "CFIXTURE1", limit: 20, inclusive: true, token: "invented-override" });
   expect(p.storage.getItem).toHaveBeenCalledExactlyOnceWith("localConfig_v2");
-  expect(p.fetcher).toHaveBeenCalledExactlyOnceWith("/api/conversations.history", { method: "POST", body: expect.any(FormData), credentials: "include", redirect: "error" });
+  expect(p.fetcher).toHaveBeenCalledExactlyOnceWith("/api/conversations.history", { method: "POST", body: expect.any(FormData) as unknown, credentials: "include", redirect: "error" });
   const form = (vi.mocked(p.fetcher).mock.calls[0] as unknown as [string, RequestInit])[1].body as FormData;
   expect(Object.fromEntries(form.entries())).toEqual({ channel: "CFIXTURE1", limit: "20", inclusive: "true", token: p.token });
   expect(result).toEqual({ kind: "response", status: 200, retryAfter: 17, body: { ok: true, messages: [{ text: "fixture" }] } });
@@ -95,7 +97,8 @@ it("serialized page function does not fetch when the workspace is not signed in"
 
 it("refuses a tab that navigated away before injection", async () => {
   const p = pageFixture();
-  const run = new Function("localStorage", "fetch", "FormData", "location", `return (${slackApiPage.toString()});`)(p.storage, p.fetcher, FormData, { origin: "https://other.slack.com" }) as typeof slackApiPage;
+  const run = (runInThisContext(`((localStorage, fetch, FormData, location) => (${slackApiPage.toString()}))`) as
+    (...args: unknown[]) => typeof slackApiPage)(p.storage, p.fetcher, FormData, { origin: "https://other.slack.com" });
   expect(await run(args.teamId, args.method, args.params)).toEqual({ kind: "extension_error" });
   expect(p.storage.getItem).not.toHaveBeenCalled();
   expect(p.fetcher).not.toHaveBeenCalled();
@@ -128,11 +131,11 @@ it.each([null, "invalid", "Infinity", "-1"])("omits absent or invalid Retry-Afte
 it("uses the real registry, permission gate and log while sharing the Slack host grant", async () => {
   const s = setup();
   const data: Record<string, unknown> = {};
-  const storage = { get: async () => structuredClone(data), set: async (value: Record<string, unknown>) => { Object.assign(data, value); } };
+  const storage = { get: () => Promise.resolve(structuredClone(data)), set: (value: Record<string, unknown>) => { Object.assign(data, value); return Promise.resolve(); } };
   const state = new ProfileState(storage);
   const log = new RequestLog(storage);
-  const permissions = { contains: vi.fn(async () => true), request: vi.fn(async () => true), remove: vi.fn(async () => true) };
-  const action = { setBadgeText: vi.fn(async () => {}) };
+  const permissions = { contains: vi.fn(() => Promise.resolve(true)), request: vi.fn(() => Promise.resolve(true)), remove: vi.fn(() => Promise.resolve(true)) };
+  const action = { setBadgeText: vi.fn(() => Promise.resolve()) };
   const dispatch = createDispatcher(state, log, tools, permissions, action, "0.1.0");
   const described = await dispatch({ id: "describe", op: "describe", protocolVersion });
   expect(described.ok).toBe(true);

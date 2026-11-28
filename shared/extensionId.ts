@@ -9,6 +9,6 @@ export function extensionIdFromKey(key: string): string {
 }
 
 export function readExtensionId(): string {
-  const manifest = JSON.parse(readFileSync(new URL("../extension/manifest.json", import.meta.url), "utf8"));
-  return extensionIdFromKey(manifest.key);
+  const manifest = JSON.parse(readFileSync(new URL("../extension/manifest.json", import.meta.url), "utf8")) as { key?: unknown };
+  return extensionIdFromKey(typeof manifest.key === "string" ? manifest.key : "");
 }

@@ -31,7 +31,7 @@ async function fakeProfile(silent = false, version = protocolVersion) {
       buffer += chunk.toString();
       if (!buffer.includes("\n"))
         return;
-      const request: PipeRequest = JSON.parse(buffer.split("\n")[0]);
+      const request = JSON.parse(buffer.split("\n")[0]) as PipeRequest;
       calls.push(request);
       if (!silent)
         socket.end(JSON.stringify({ ok: true, profile, ...(request.op === "call" ? { value: [{ name: "fixture", value: "invented-cookie-value" }] } : {}) }) + "\n");
@@ -60,8 +60,8 @@ it("real CLI refuses sensitive output before call and writes only the requested 
   cleanup.push(() => child.kill());
   let stdout = "";
   let stderr = "";
-  child.stdout.on("data", chunk => stdout += chunk.toString());
-  child.stderr.on("data", chunk => stderr += chunk.toString());
+  child.stdout.on("data", (chunk: Buffer) => stdout += chunk.toString());
+  child.stderr.on("data", (chunk: Buffer) => stderr += chunk.toString());
   expect((await once(child, "exit"))[0]).toBe(0);
   expect(JSON.parse(stdout)).toMatchObject({ ok: true, wrote: out });
   expect(stdout + stderr).not.toContain("invented-cookie-value");
@@ -119,7 +119,7 @@ it("decodes image dataUrl directly to binary when --out ends with .jpg or .png, 
       buffer += chunk.toString();
       if (!buffer.includes("\n"))
         return;
-      const request: PipeRequest = JSON.parse(buffer.split("\n")[0]);
+      const request = JSON.parse(buffer.split("\n")[0]) as PipeRequest;
       socket.end(JSON.stringify({ ok: true, profile, ...(request.op === "call"
         ? { value: { status: "captured", tabId: 7, mimeType: "image/jpeg", dataUrl, viewport: { width: 1000, height: 500 }, scale: 1 } } : {}) }) + "\n");
     });
@@ -157,7 +157,7 @@ it("sends each --file by name and base64 content; a missing file exits 2 before 
   expect(fixture.calls.filter(request => request.op === "call")).toEqual([{ op: "call", protocolVersion, tool: "fixture.session.read", caller: "cli",
     files: [{ name: "a.txt", data: Buffer.from("příloha").toString("base64") }, { name: "b.bin", data: "AP8=" }] }]);
   const calls = fixture.calls.length;
-  expect(await runCli([...call, "--file", join(directory, "missing.pdf")])).toMatchObject({ exitCode: 2, output: { message: expect.stringContaining("missing.pdf") } });
+  expect(await runCli([...call, "--file", join(directory, "missing.pdf")])).toMatchObject({ exitCode: 2, output: { message: expect.stringContaining("missing.pdf") as unknown } });
   expect(await runCli([...call, "--file", directory])).toMatchObject({ exitCode: 2 });
   expect(fixture.calls).toHaveLength(calls);
 });
@@ -165,7 +165,7 @@ it("sends each --file by name and base64 content; a missing file exits 2 before 
 it.each(["[1]", "not json", "null", "true", "1", '"text"'])("refuses invalid arguments %s before discovery", async args => {
   const fixture = await fakeProfile();
   expect(await runCli(["call", fixture.profile.instanceId, "fixture.session.read", "--args", args]))
-    .toMatchObject({ exitCode: 2, output: { code: "usage", message: expect.stringContaining("--args") } });
+    .toMatchObject({ exitCode: 2, output: { code: "usage", message: expect.stringContaining("--args") as unknown } });
   expect(fixture.calls).toEqual([]);
 });
 
@@ -205,7 +205,7 @@ it("writes response.file binary bytes (> 1 MiB) directly to --out, prints metada
       buffer += chunk.toString();
       if (!buffer.includes("\n"))
         return;
-      const request: PipeRequest = JSON.parse(buffer.split("\n")[0]);
+      const request = JSON.parse(buffer.split("\n")[0]) as PipeRequest;
       if (request.op === "describe")
         socket.end(JSON.stringify({ ok: true, profile }) + "\n");
       else if (mode === "too_large")

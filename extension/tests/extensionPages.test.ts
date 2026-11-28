@@ -16,10 +16,10 @@ it("accepts approval messages only from the extension's own popup and settings p
 });
 
 it("focuses an open settings tab and switches its section instead of opening a second one", async () => {
-  const tabs = { create: vi.fn(async () => ({})), update: vi.fn(async () => ({})) } as unknown as Pick<typeof chrome.tabs, "create" | "update">;
-  const windows = { update: vi.fn(async () => ({})) } as unknown as Pick<typeof chrome.windows, "update">;
-  const contexts = vi.fn(async () => [{ tabId: -1, windowId: -1, documentUrl: "chrome-extension://own/background.js" },
-    { tabId: 12, windowId: 3, documentUrl: "chrome-extension://own/options.html#profile" }]);
+  const tabs = { create: vi.fn(() => Promise.resolve({})), update: vi.fn(() => Promise.resolve({})) } as unknown as Pick<typeof chrome.tabs, "create" | "update">;
+  const windows = { update: vi.fn(() => Promise.resolve({})) } as unknown as Pick<typeof chrome.windows, "update">;
+  const contexts = vi.fn(() => Promise.resolve([{ tabId: -1, windowId: -1, documentUrl: "chrome-extension://own/background.js" },
+    { tabId: 12, windowId: 3, documentUrl: "chrome-extension://own/options.html#profile" }]));
   const pages = { getURL: runtime.getURL, getContexts: contexts } as unknown as Pick<typeof chrome.runtime, "getURL" | "getContexts">;
   await openSettings("page-control", pages, tabs, windows);
   expect(contexts).toHaveBeenCalledWith({ contextTypes: ["TAB"] });

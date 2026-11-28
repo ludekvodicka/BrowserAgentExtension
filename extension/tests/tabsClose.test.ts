@@ -7,18 +7,18 @@ afterEach(() => vi.unstubAllGlobals());
 function setup(openTabs: number[]) {
   const stored: Record<string, unknown> = {};
   const session = {
-    set: vi.fn(async (values: Record<string, unknown>) => { Object.assign(stored, values); }),
-    get: vi.fn(async (key: string) => (key in stored ? { [key]: stored[key] } : {})),
-    remove: vi.fn(async (key: string) => { delete stored[key]; }),
+    set: vi.fn((values: Record<string, unknown>) => { Object.assign(stored, values); return Promise.resolve(); }),
+    get: vi.fn((key: string) => Promise.resolve(key in stored ? { [key]: stored[key] } : {})),
+    remove: vi.fn((key: string) => { delete stored[key]; return Promise.resolve(); }),
   };
   const tabs = {
-    create: vi.fn(async () => { openTabs.push(11); return { id: 11, windowId: 5 }; }),
-    get: vi.fn(async (tabId: number) => {
+    create: vi.fn(() => { openTabs.push(11); return Promise.resolve({ id: 11, windowId: 5 }); }),
+    get: vi.fn((tabId: number) => {
       if (!openTabs.includes(tabId))
-        throw new Error("No tab");
-      return { id: tabId };
+        return Promise.reject(new Error("No tab"));
+      return Promise.resolve({ id: tabId });
     }),
-    remove: vi.fn(async (tabId: number) => { openTabs.splice(openTabs.indexOf(tabId), 1); }),
+    remove: vi.fn((tabId: number) => { openTabs.splice(openTabs.indexOf(tabId), 1); return Promise.resolve(); }),
   };
   vi.stubGlobal("chrome", { tabs, storage: { session } });
   return { tabs, stored };
@@ -41,7 +41,7 @@ it("closes a tab browser.tabs.open opened and then forgets it", async () => {
 
 it("refuses a tab of the user", async () => {
   const s = setup([3]);
-  expect(await tabsClose.run({ tabId: 3 })).toMatchObject({ ok: false, code: "tool_denied", message: expect.stringContaining("Tab 3") });
+  expect(await tabsClose.run({ tabId: 3 })).toMatchObject({ ok: false, code: "tool_denied", message: expect.stringContaining("Tab 3") as unknown });
   expect(s.tabs.remove).not.toHaveBeenCalled();
 });
 

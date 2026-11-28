@@ -5,10 +5,10 @@ import type { ToolInfo } from "../../shared/protocol.ts";
 
 function setup() {
   const data: Record<string, unknown> = {};
-  const storage = { get: vi.fn(async () => structuredClone(data)), set: vi.fn(async (value: Record<string, unknown>) => { Object.assign(data, value); }) };
+  const storage = { get: vi.fn(() => Promise.resolve(structuredClone(data))), set: vi.fn((value: Record<string, unknown>) => { Object.assign(data, value); return Promise.resolve(); }) };
   const state = new ProfileState(storage);
   const tools: ToolInfo[] = ["one", "two"].map(id => ({ id, section: "test", group: "test", title: id, hosts: ["https://example.com/*"], sensitive: true, enabled: false }));
-  const permissions = { request: vi.fn(async () => true), remove: vi.fn(async () => true), contains: vi.fn(async () => true) };
+  const permissions = { request: vi.fn(() => Promise.resolve(true)), remove: vi.fn(() => Promise.resolve(true)), contains: vi.fn(() => Promise.resolve(true)) };
   return { state, tools, storage, permissions, grants: new Grants(state, tools, permissions) };
 }
 

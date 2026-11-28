@@ -16,12 +16,12 @@ const otherInfo: GmailTabInfo = { account: "a@example.com", ik: "ab12", user: "0
 const tabUrls = new Map([[3, "https://mail.google.com/mail/u/0/#inbox/a"], [5, "https://mail.google.com/mail/u/0/#search/x/b"], [6, "https://example.com/"]]);
 
 function setup(item: Partial<chrome.downloads.DownloadItem> = { state: "complete", fileSize: 100 }) {
-  const query = vi.fn(async () => [{ id: 3, lastAccessed: 9 }, { id: 5, lastAccessed: 1 }]);
-  const get = vi.fn(async (tabId: number) => ({ id: tabId, url: tabUrls.get(tabId), discarded: false }));
-  const executeScript = vi.fn(async (injection: { world?: string; target: { tabId: number } }) =>
-    [{ result: injection.world === "MAIN" ? injection.target.tabId === 5 ? otherInfo : tabInfo : thread }]);
-  const download = vi.fn(async (_options: chrome.downloads.DownloadOptions) => download.mock.calls.length);
-  const search = vi.fn(async ({ id }: { id?: number }) => [{ id, filename: `C:\\Downloads\\file${id}`, ...item }]);
+  const query = vi.fn(() => Promise.resolve([{ id: 3, lastAccessed: 9 }, { id: 5, lastAccessed: 1 }]));
+  const get = vi.fn((tabId: number) => Promise.resolve({ id: tabId, url: tabUrls.get(tabId), discarded: false }));
+  const executeScript = vi.fn((injection: { world?: string; target: { tabId: number } }) =>
+    Promise.resolve([{ result: injection.world === "MAIN" ? injection.target.tabId === 5 ? otherInfo : tabInfo : thread }]));
+  const download = vi.fn((_options: chrome.downloads.DownloadOptions) => Promise.resolve(download.mock.calls.length));
+  const search = vi.fn(({ id }: { id?: number }) => Promise.resolve([{ id, filename: `C:\\Downloads\\file${id}`, ...item }]));
   vi.stubGlobal("chrome", { tabs: { query, get }, scripting: { executeScript }, downloads: { download, search } });
   return { query, get, executeScript, download, search };
 }
@@ -100,7 +100,7 @@ it("saves only the named attachments and refuses an id the conversation does not
   const s = setup();
   expect(await gmailAttachments.run({ ids: ["1a17772c61c9a95d:0.2"] })).toMatchObject({ ok: true, value: { saved: [{ name: "a/b:c?.pdf" }] } });
   expect(s.download).toHaveBeenCalledTimes(1);
-  expect(await gmailAttachments.run({ ids: ["1a17772c61c9a95d:0.9"] })).toMatchObject({ ok: false, code: "tool_args_invalid", message: expect.stringContaining("0.9") });
+  expect(await gmailAttachments.run({ ids: ["1a17772c61c9a95d:0.9"] })).toMatchObject({ ok: false, code: "tool_args_invalid", message: expect.stringContaining("0.9") as unknown });
 });
 
 it("reports an interrupted download with its reason", async () => {

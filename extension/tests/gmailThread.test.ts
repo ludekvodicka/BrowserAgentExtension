@@ -1,3 +1,4 @@
+import { runInThisContext } from "node:vm";
 import { JSDOM } from "jsdom";
 import { afterEach, expect, it, vi } from "vitest";
 import { gmailThread } from "../src/tools/appdata/gmail/gmailThread.ts";
@@ -14,15 +15,15 @@ const info = (account: string | null, threadId: string | null): GmailTabInfo => 
 type Tab = { id: number; lastAccessed: number; info: GmailTabInfo; url?: string; discarded?: boolean };
 
 function setup(tabs: Tab[], page: GmailThreadPageResult = thread) {
-  const query = vi.fn(async () => tabs.map(({ id, lastAccessed }) => ({ id, lastAccessed })));
-  const get = vi.fn(async (tabId: number) => {
+  const query = vi.fn(() => Promise.resolve(tabs.map(({ id, lastAccessed }) => ({ id, lastAccessed }))));
+  const get = vi.fn((tabId: number) => {
     const tab = tabs.find(candidate => candidate.id === tabId);
     if (!tab)
-      throw new Error(`No tab with id: ${tabId}.`);
-    return { id: tab.id, url: tab.url ?? "https://mail.google.com/mail/u/0/#inbox", discarded: tab.discarded ?? false };
+      return Promise.reject(new Error(`No tab with id: ${tabId}.`));
+    return Promise.resolve({ id: tab.id, url: tab.url ?? "https://mail.google.com/mail/u/0/#inbox", discarded: tab.discarded ?? false });
   });
-  const executeScript = vi.fn(async (injection: { target: { tabId: number }; world?: string }) =>
-    [{ result: injection.world === "MAIN" ? tabs.find(tab => tab.id === injection.target.tabId)!.info : page }]);
+  const executeScript = vi.fn((injection: { target: { tabId: number }; world?: string }) =>
+    Promise.resolve([{ result: injection.world === "MAIN" ? tabs.find(tab => tab.id === injection.target.tabId)!.info : page }]));
   vi.stubGlobal("chrome", { tabs: { query, get }, scripting: { executeScript } });
   return { query, get, executeScript };
 }
@@ -58,11 +59,11 @@ it("refuses a named tab that is not a Gmail tab without reading it", async () =>
     { id: 7, lastAccessed: 1, info: info("a@example.com", "thread-f:1"), url: "https://mail.google.com.evil.example/mail/" },
     { id: 7, lastAccessed: 1, info: info("a@example.com", "thread-f:1"), discarded: true }]) {
     const s = setup([tab]);
-    expect(await gmailThread.run({ tabId: 7 })).toMatchObject({ ok: false, code: "tab_missing", message: expect.stringContaining("Tab 7") });
+    expect(await gmailThread.run({ tabId: 7 })).toMatchObject({ ok: false, code: "tab_missing", message: expect.stringContaining("Tab 7") as unknown });
     expect(s.executeScript).not.toHaveBeenCalled();
   }
   setup([]);
-  expect(await gmailThread.run({ tabId: 8 })).toMatchObject({ ok: false, code: "tab_missing", message: expect.stringContaining("Tab 8") });
+  expect(await gmailThread.run({ tabId: 8 })).toMatchObject({ ok: false, code: "tab_missing", message: expect.stringContaining("Tab 8") as unknown });
 });
 
 it("refuses a named tab that is signed out, of another account, or without an open conversation", async () => {
@@ -70,9 +71,9 @@ it("refuses a named tab that is signed out, of another account, or without an op
   expect(await gmailThread.run({ tabId: 1 })).toMatchObject({ ok: false, code: "not_signed_in" });
   setup([{ id: 1, lastAccessed: 1, info: info("a@example.com", "thread-f:1") }]);
   expect(await gmailThread.run({ tabId: 1, account: "b@gmail.com" })).toMatchObject({ ok: false, code: "tool_args_invalid",
-    message: expect.stringContaining("a@example.com, not b@gmail.com") });
+    message: expect.stringContaining("a@example.com, not b@gmail.com") as unknown });
   setup([{ id: 1, lastAccessed: 1, info: info("a@example.com", null) }, { id: 2, lastAccessed: 9, info: info("a@example.com", "thread-f:2") }]);
-  expect(await gmailThread.run({ tabId: 1 })).toMatchObject({ ok: false, code: "tab_not_ready", message: expect.stringContaining("Tab 1") });
+  expect(await gmailThread.run({ tabId: 1 })).toMatchObject({ ok: false, code: "tab_not_ready", message: expect.stringContaining("Tab 1") as unknown });
 });
 
 it("selects the account without regard to letter case", async () => {
@@ -82,21 +83,21 @@ it("selects the account without regard to letter case", async () => {
 
 it("names the open accounts when the requested one has no tab, and asks for a tab without opening one", async () => {
   setup([{ id: 1, lastAccessed: 50, info: info("a@example.com", "thread-f:1") }, { id: 2, lastAccessed: 60, info: info(null, null) }]);
-  expect(await gmailThread.run({ account: "c@gmail.com" })).toMatchObject({ ok: false, code: "tab_missing", message: expect.stringContaining("open accounts: a@example.com)") });
+  expect(await gmailThread.run({ account: "c@gmail.com" })).toMatchObject({ ok: false, code: "tab_missing", message: expect.stringContaining("open accounts: a@example.com)") as unknown });
   const s = setup([]);
-  expect(await gmailThread.run(undefined)).toMatchObject({ ok: false, code: "tab_missing", message: expect.stringContaining("mail.google.com") });
+  expect(await gmailThread.run(undefined)).toMatchObject({ ok: false, code: "tab_missing", message: expect.stringContaining("mail.google.com") as unknown });
   expect(s.executeScript).not.toHaveBeenCalled();
 });
 
 it("asks for an open conversation when the account's tabs show none", async () => {
   setup([{ id: 1, lastAccessed: 50, info: info("a@example.com", null) }]);
-  expect(await gmailThread.run({})).toMatchObject({ ok: false, code: "tab_not_ready", message: expect.stringContaining("a@example.com") });
+  expect(await gmailThread.run({})).toMatchObject({ ok: false, code: "tab_not_ready", message: expect.stringContaining("a@example.com") as unknown });
 });
 
 it("contains page failures and unknown results", async () => {
   const tabs = [{ id: 1, lastAccessed: 50, info: info("a@example.com", "thread-f:1") }];
   setup(tabs, { kind: "extension_error" });
-  expect(await gmailThread.run({})).toMatchObject({ ok: false, code: "extension_error", message: expect.stringContaining("thread-f:1") });
+  expect(await gmailThread.run({})).toMatchObject({ ok: false, code: "extension_error", message: expect.stringContaining("thread-f:1") as unknown });
   setup(tabs, { kind: "unexpected" } as unknown as GmailThreadPageResult);
   expect(await gmailThread.run({})).toMatchObject({ ok: false, code: "extension_error" });
 });
@@ -121,7 +122,7 @@ it("reads a conversation by threadId through the named tab, and refuses a tab th
 it("refuses a threadId that Gmail shows no message for, and names the account", async () => {
   setup([{ id: 1, lastAccessed: 50, info: info("a@example.com", null) }], { kind: "thread", subject: "", messages: [] });
   expect(await gmailThread.run({ account: "a@example.com", threadId: "thread-f:7" })).toMatchObject({ ok: false, code: "tool_args_invalid",
-    message: expect.stringContaining("a@example.com") });
+    message: expect.stringContaining("a@example.com") as unknown });
 });
 
 it("tab page reads the account, request key, user index and only the visible conversation", () => {
@@ -129,7 +130,8 @@ it("tab page reads the account, request key, user index and only the visible con
     { url: "https://mail.google.com/mail/u/1/#inbox/FMfcg" });
   const window = Object.assign(dom.window, { GLOBALS: Object.assign(new Array(11), { 9: "ab12", 10: "a@example.com" }) });
   window.Element.prototype.checkVisibility = function (this: Element) { return !this.hasAttribute("hidden"); };
-  const run = new Function("window", "document", "location", `return (${gmailTabPage.toString()});`)(window, window.document, window.location) as typeof gmailTabPage;
+  const run = (runInThisContext(`((window, document, location) => (${gmailTabPage.toString()}))`) as
+    (...args: unknown[]) => typeof gmailTabPage)(window, window.document, window.location);
   expect(run()).toEqual({ account: "a@example.com", ik: "ab12", user: "1", threadId: "thread-f:2" });
 });
 
@@ -144,8 +146,9 @@ const printView = `<html><head><title>Mail - Fixture</title><style>p{}</style></
 <tr><td colspan=2><table cellpadding=12><tr><td><div style="overflow: hidden;"><font size=-1>Thanks.<div>[Quoted text hidden]</div></font></div></table></table></div></body></html>`;
 
 function page(response: { ok: boolean; text: string }, origin = "https://mail.google.com") {
-  const fetcher = vi.fn(async () => ({ ok: response.ok, text: async () => response.text }));
-  const run = new Function("fetch", "location", "DOMParser", `return (${gmailThreadPage.toString()});`)(fetcher, { origin }, new JSDOM("").window.DOMParser) as typeof gmailThreadPage;
+  const fetcher = vi.fn(() => Promise.resolve({ ok: response.ok, text: () => Promise.resolve(response.text) }));
+  const run = (runInThisContext(`((fetch, location, DOMParser) => (${gmailThreadPage.toString()}))`) as
+    (...args: unknown[]) => typeof gmailThreadPage)(fetcher, { origin }, new JSDOM("").window.DOMParser);
   return { fetcher, run };
 }
 

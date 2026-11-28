@@ -1,3 +1,4 @@
+import { isRecord } from "../../shared/protocol.ts";
 import type { DebugState } from "./tools/debug/debugAccess.ts";
 import type { PanelView } from "./pageData.ts";
 
@@ -7,9 +8,9 @@ export async function mountDebugAccess(document: Document, container: HTMLElemen
   let renderedData = "";
   const message = document.getElementById("message")!;
   async function send(action: string, fields: Record<string, unknown> = {}): Promise<DebugState> {
-    const result = await runtime.sendMessage({ op: "debug-access", action, ...fields });
-    if (!result || result.error)
-      throw new Error(result?.error || "Cannot read debug access.");
+    const result: unknown = await runtime.sendMessage({ op: "debug-access", action, ...fields });
+    if (!isRecord(result) || result.error)
+      throw new Error(isRecord(result) && typeof result.error === "string" && result.error ? result.error : "Cannot read debug access.");
     return result as DebugState;
   }
   function button(text: string, action: () => Promise<unknown>, done: string, className = "action"): HTMLButtonElement {

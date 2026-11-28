@@ -10,8 +10,8 @@
     if (!authorization || !/^Bearer /i.test(authorization))
       return;
     try {
-      const payload = JSON.parse(atob(authorization.slice(7).split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
-      if (payload.aud === "https://outlook.office.com")
+      const payload: unknown = JSON.parse(atob(authorization.slice(7).split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+      if (payload && typeof payload === "object" && "aud" in payload && payload.aud === "https://outlook.office.com")
         latest = authorization;
     } catch { /* not a JWT for us */ }
   };
@@ -22,7 +22,7 @@
     } catch { /* never break the page */ }
     return originalFetch.call(this, input, init);
   };
-  const setRequestHeader = XMLHttpRequest.prototype.setRequestHeader;
+  const setRequestHeader = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, "setRequestHeader")!.value as (this: XMLHttpRequest, name: string, value: string) => void;
   XMLHttpRequest.prototype.setRequestHeader = function (name: string, value: string) {
     if (name.toLowerCase() === "authorization")
       remember(value);

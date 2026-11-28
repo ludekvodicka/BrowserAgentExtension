@@ -12,10 +12,10 @@ const otherInfo: GmailTabInfo = { account: "a@example.com", ik: "ab12", user: "0
 const tabUrls = new Map([[3, "https://mail.google.com/mail/u/0/#inbox/a"], [5, "https://mail.google.com/mail/u/0/#search/x/b"], [6, "https://example.com/"]]);
 
 function setup(compose: GmailComposeResult = { kind: "filled", attached: [{ name: "smlouva.pdf", shown: true }], discarded: 0 }) {
-  const query = vi.fn(async () => [{ id: 3, windowId: 1, index: 0, lastAccessed: 9 }, { id: 5, windowId: 1, index: 1, lastAccessed: 1 }]);
-  const get = vi.fn(async (tabId: number) => ({ id: tabId, url: tabUrls.get(tabId), discarded: false }));
-  const executeScript = vi.fn(async (injection: { world?: string; target: { tabId: number }; args?: unknown[] }) =>
-    [{ result: injection.world === "MAIN" ? injection.target.tabId === 5 ? otherInfo : tabInfo : compose }]);
+  const query = vi.fn(() => Promise.resolve([{ id: 3, windowId: 1, index: 0, lastAccessed: 9 }, { id: 5, windowId: 1, index: 1, lastAccessed: 1 }]));
+  const get = vi.fn((tabId: number) => Promise.resolve({ id: tabId, url: tabUrls.get(tabId), discarded: false }));
+  const executeScript = vi.fn((injection: { world?: string; target: { tabId: number }; args?: unknown[] }) =>
+    Promise.resolve([{ result: injection.world === "MAIN" ? injection.target.tabId === 5 ? otherInfo : tabInfo : compose }]));
   vi.stubGlobal("chrome", { tabs: { query, get }, scripting: { executeScript } });
   return { query, get, executeScript };
 }
@@ -91,6 +91,6 @@ it.each([
 
 it("needs an open conversation", async () => {
   const s = setup();
-  s.executeScript.mockImplementation(async () => [{ result: { ...tabInfo, threadId: null } }]);
+  s.executeScript.mockImplementation(() => Promise.resolve([{ result: { ...tabInfo, threadId: null } }]));
   expect(await gmailReply.run({ body: "x" })).toMatchObject({ ok: false, code: "tab_not_ready" });
 });

@@ -11,16 +11,16 @@ function event() {
 function setup() {
   vi.useFakeTimers();
   const ports: ReturnType<typeof makePort>[] = [];
-  const makePort = () => ({ onMessage: event(), onDisconnect: event(), postMessage: vi.fn(), disconnect: vi.fn() });
+  const makePort = () => ({ onMessage: event(), onDisconnect: event(), postMessage: vi.fn<(message: unknown) => void>(), disconnect: vi.fn() });
   const runtime = { lastError: undefined as chrome.runtime.LastError | undefined, connectNative: vi.fn(() => {
     const port = makePort();
     ports.push(port);
     return port as unknown as chrome.runtime.Port;
   }) };
-  const alarms = { create: vi.fn(async () => {}), onAlarm: event() };
+  const alarms = { create: vi.fn(() => Promise.resolve()), onAlarm: event() };
   const profile: ProfileInfo = { instanceId: "00000000-0000-4000-8000-000000000000", label: null, agentAccess: false, extensionVersion: "0.1.0", protocolVersion, tools: [] };
-  const dispatch = vi.fn(async (request): Promise<RelayResponse> => ({ id: request.id, ok: true as const, profile }));
-  const connection = new NativeConnection(runtime, alarms as unknown as Pick<typeof chrome.alarms, "create" | "onAlarm">, async () => profile, dispatch);
+  const dispatch = vi.fn((request: { id: string }): Promise<RelayResponse> => Promise.resolve({ id: request.id, ok: true as const, profile }));
+  const connection = new NativeConnection(runtime, alarms as unknown as Pick<typeof chrome.alarms, "create" | "onAlarm">, () => Promise.resolve(profile), dispatch);
   return { connection, runtime, alarms, ports, profile, dispatch };
 }
 

@@ -22,11 +22,9 @@ export async function gmailComposePage(reply: "reply" | "replyAll" | null, body:
       element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
   };
   const editors = () => [...document.querySelectorAll<HTMLElement>("div[contenteditable='true'][role='textbox']")].filter(element => element.checkVisibility());
-  let editor: HTMLElement | null;
-  let discarded = 0;
-  if (reply && from) {
+  const replyFromSender = async (sender: string): Promise<{ editor: HTMLElement | null; discarded: number } | GmailComposeResult> => {
     // Each message of the open conversation is a list item whose first address element is its sender.
-    const target = from.toLowerCase();
+    const target = sender.toLowerCase();
     const message = () => [...document.querySelectorAll<HTMLElement>("[role='main'] [role='listitem']")]
       .filter(element => element.querySelector("[email]")?.getAttribute("email")?.toLowerCase() === target).at(-1);
     // A longer conversation hides its middle messages behind a count bubble (div.adv, its button span.adx).
@@ -36,6 +34,7 @@ export async function gmailComposePage(reply: "reply" | "replyAll" | null, body:
     const item = message() ?? (bubble ? await wait(message, 3000) : undefined);
     if (!item)
       return { kind: "no_message" };
+    let discarded = 0;
     if (replaceDraft) {
       // An open draft reply is a region inside the message it answers, with its recipients as [email] elements (div.afV chips
       // when expanded) and Gmail's discard button div.oh, whose label depends on the display language.
@@ -65,18 +64,56 @@ export async function gmailComposePage(reply: "reply" | "replyAll" | null, body:
       return { kind: "no_message_reply" };
     const before = new Set(editors());
     press(found);
-    editor = await wait(() => editors().find(element => !before.has(element)), 4000);
+    const opened = await wait(() => editors().find(element => !before.has(element)), 4000);
     // The reply's recipients are chips (div.afV, address in data-hovercard-id) above its body, hidden while collapsed;
     // the nearest ancestor of the body that holds chips is that reply's own recipient area.
     // Gmail adds the chips a moment after the body appears, so they are awaited.
     const recipients = () => {
-      let scope: HTMLElement | null = editor;
+      let scope: HTMLElement | null = opened;
       while (scope && !scope.querySelector("div.afV"))
         scope = scope.parentElement;
       return [...scope?.querySelectorAll("div.afV") ?? []].map(chip => (chip.getAttribute("data-hovercard-id") ?? chip.getAttribute("email") ?? "").toLowerCase());
     };
-    if (editor && !await wait(() => recipients().includes(target) || null, 3000))
+    if (opened && !await wait(() => recipients().includes(target) || null, 3000))
       return { kind: "other_recipient" };
+    return { editor: opened, discarded };
+  };
+  const attachFiles = async (target: HTMLElement, discarded: number): Promise<GmailComposeResult> => {
+    // Each compose window has its own attach button with command="Files"; pressing it makes Gmail create the file input it reads.
+    let root: HTMLElement | null = target;
+    while (root && !root.querySelector("div[command='Files']"))
+      root = root.parentElement;
+    const button = root?.querySelector("div[command='Files']");
+    if (!root || !button)
+      return { kind: "no_attach_button" };
+    const inputsBefore = new Set(document.querySelectorAll("input[type='file']"));
+    press(button);
+    const input = await wait(() => [...document.querySelectorAll<HTMLInputElement>("input[type='file']")].find(element => !inputsBefore.has(element)), 2000)
+      ?? [...document.querySelectorAll<HTMLInputElement>("input[type='file']")].at(-1);
+    if (!input)
+      return { kind: "no_file_input" };
+    const transfer = new DataTransfer();
+    for (const file of files) {
+      const binary = atob(file.data);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++)
+        bytes[i] = binary.charCodeAt(i);
+      transfer.items.add(new File([bytes], file.name));
+    }
+    input.files = transfer.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    const compose = root;
+    await wait(() => files.every(file => compose.innerText.includes(file.name)) || null, 6000);
+    return { kind: "filled", attached: files.map(file => ({ name: file.name, shown: compose.innerText.includes(file.name) })), discarded };
+  };
+  let editor: HTMLElement | null;
+  let discarded = 0;
+  if (reply && from) {
+    const opened = await replyFromSender(from);
+    if ("kind" in opened)
+      return opened;
+    editor = opened.editor;
+    discarded = opened.discarded;
   } else if (reply) {
     // The reply links below the open conversation keep these class names in every display language.
     const link = [...document.querySelectorAll(reply === "reply" ? "span.ams.bkH" : "span.ams.bkI")].filter(element => element.checkVisibility()).at(-1);
@@ -102,32 +139,5 @@ export async function gmailComposePage(reply: "reply" | "replyAll" | null, body:
         document.execCommand("insertText", false, line);
     });
   }
-  if (!files.length)
-    return { kind: "filled", attached: [], discarded };
-  // Each compose window has its own attach button with command="Files"; pressing it makes Gmail create the file input it reads.
-  let root: HTMLElement | null = editor;
-  while (root && !root.querySelector("div[command='Files']"))
-    root = root.parentElement;
-  const button = root?.querySelector("div[command='Files']");
-  if (!root || !button)
-    return { kind: "no_attach_button" };
-  const inputsBefore = new Set(document.querySelectorAll("input[type='file']"));
-  press(button);
-  const input = await wait(() => [...document.querySelectorAll<HTMLInputElement>("input[type='file']")].find(element => !inputsBefore.has(element)), 2000)
-    ?? [...document.querySelectorAll<HTMLInputElement>("input[type='file']")].at(-1);
-  if (!input)
-    return { kind: "no_file_input" };
-  const transfer = new DataTransfer();
-  for (const file of files) {
-    const binary = atob(file.data);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++)
-      bytes[i] = binary.charCodeAt(i);
-    transfer.items.add(new File([bytes], file.name));
-  }
-  input.files = transfer.files;
-  input.dispatchEvent(new Event("change", { bubbles: true }));
-  const compose = root;
-  await wait(() => files.every(file => compose.innerText.includes(file.name)) || null, 6000);
-  return { kind: "filled", attached: files.map(file => ({ name: file.name, shown: compose.innerText.includes(file.name) })), discarded };
+  return files.length ? attachFiles(editor, discarded) : { kind: "filled", attached: [], discarded };
 }

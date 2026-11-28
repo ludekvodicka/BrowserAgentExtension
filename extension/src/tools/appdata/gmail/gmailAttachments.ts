@@ -8,7 +8,9 @@ const waitMs = 12_000;
 type Saved = { id: string; name: string; state: "complete" | "in_progress" | "interrupted"; path: string | null; bytes: number | null; error?: string };
 
 // Gmail names come from the sender; keep them a plain file name inside the download folder.
-export const safeFileName = (name: string) => name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/^[\s.]+|[\s.]+$/g, "").slice(0, 150) || "attachment";
+export const safeFileName = (name: string) => [...name]
+  .map(ch => ch.charCodeAt(0) <= 0x1f || '<>:"/\\|?*'.includes(ch) ? "_" : ch)
+  .join("").replace(/^[\s.]+|[\s.]+$/g, "").slice(0, 150) || "attachment";
 
 async function settle(id: number, deadline: number): Promise<Omit<Saved, "id" | "name">> {
   for (;;) {

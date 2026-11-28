@@ -28,13 +28,13 @@ async function setup(options: { hash?: string; panels?: Record<string, PanelMoun
       { at: "2026-01-01T10:00:02Z", tool: "slack.api", caller: "slack-sync", outcome: "ok" }] };
   const status: StatusData = { connection: data.connection, facts: [], switches: { "page-control-trusted": "Debugger: attached to 1 tab · working" } };
   const saved: Record<string, unknown> = { instanceId: profile.instanceId, enabledTools: ["slack.api", "page.read"] };
-  const storage = { get: vi.fn(async () => structuredClone(saved)), set: vi.fn(async (value: Record<string, unknown>) => { Object.assign(saved, value); }) };
+  const storage = { get: vi.fn(() => Promise.resolve(structuredClone(saved))), set: vi.fn((value: Record<string, unknown>) => { Object.assign(saved, value); return Promise.resolve(); }) };
   const listeners: Listener[] = [];
   const changes = { addListener: vi.fn((listener: Listener) => listeners.push(listener)) } as unknown as Pick<typeof chrome.storage.onChanged, "addListener">;
-  const runtime = { sendMessage: vi.fn(async request => request.op === "status" ? status : request.op === "clear-log" ? { ok: true } : data) } as unknown as
+  const runtime = { sendMessage: vi.fn((request: { op?: string }) => Promise.resolve(request.op === "status" ? status : request.op === "clear-log" ? { ok: true } : data)) } as unknown as
     Pick<typeof chrome.runtime, "sendMessage">;
-  const permissions = { request: vi.fn(async () => options.granted ?? false), remove: vi.fn(async () => true), contains: vi.fn(async () => true) };
-  await mountSettings(document, runtime, storage, changes, permissions, "register", options.panels ?? { siteAccess: async () => {} });
+  const permissions = { request: vi.fn(() => Promise.resolve(options.granted ?? false)), remove: vi.fn(() => Promise.resolve(true)), contains: vi.fn(() => Promise.resolve(true)) };
+  await mountSettings(document, runtime, storage, changes, permissions, "register", options.panels ?? { siteAccess: () => Promise.resolve() });
   const visible = () => [...document.querySelectorAll<HTMLElement>("#sections > section")].filter(section => !section.hidden).map(section => section.id);
   const emit = (changed: Record<string, chrome.storage.StorageChange>) => listeners.forEach(listener => listener(changed, "local"));
   return { dom, document, saved, runtime, permissions, status, visible, emit };
@@ -102,9 +102,10 @@ it("renders switch cards with their tools as chips and the live line the status 
 });
 
 it("mounts the group's panel inside its section and badges pending rows in the sidebar", async () => {
-  const panels: Record<string, PanelMount> = { siteAccess: async (container, onRender) => {
+  const panels: Record<string, PanelMount> = { siteAccess: (container, onRender) => {
     container.innerHTML = '<table><tr data-pending="site"><td>https://support.example</td></tr></table>';
     onRender();
+    return Promise.resolve();
   } };
   const { document } = await setup({ panels });
   expect(document.querySelector("#section-page-control [data-panel=siteAccess]")!.textContent).toContain("https://support.example");

@@ -11,11 +11,11 @@ export const extensionReload: BrowserTool = {
   title: "Reload Browser Agent after a new build",
   hosts: [],
   sensitive: false,
-  async run(args) {
+  run(args) {
     if (args !== undefined && (!isRecord(args) || Object.keys(args).length))
-      return { ok: false, code: "tool_args_invalid", message: "browser.extension.reload takes no arguments." };
+      return Promise.resolve({ ok: false, code: "tool_args_invalid", message: "browser.extension.reload takes no arguments." });
     const { version } = chrome.runtime.getManifest();
     setTimeout(() => chrome.runtime.reload(), answerDelayMs);
-    return { ok: true, value: { status: "reloading", version } };
+    return Promise.resolve({ ok: true, value: { status: "reloading", version } });
   },
 };

@@ -11,7 +11,7 @@ const cookie = (sameSite: chrome.cookies.Cookie["sameSite"], session: boolean, n
   domain: ".slack.com", path: "/", secure: true, httpOnly: true, hostOnly: false, sameSite, session, expirationDate: 1234567890, storeId: "0" });
 
 it("reads only Slack and maps all SameSite values and session expiry to Playwright", async () => {
-  const getAll = vi.fn(async () => [cookie("no_restriction", true), cookie("lax", false, "fixture1"), cookie("strict", false, "fixture2"), cookie("unspecified", false, "fixture3")]);
+  const getAll = vi.fn(() => Promise.resolve([cookie("no_restriction", true), cookie("lax", false, "fixture1"), cookie("strict", false, "fixture2"), cookie("unspecified", false, "fixture3")]));
   vi.stubGlobal("chrome", { cookies: { getAll } });
   const result = await slackCookies.run(undefined);
   expect(getAll).toHaveBeenCalledExactlyOnceWith({ domain: "slack.com" });
@@ -22,18 +22,18 @@ it("reads only Slack and maps all SameSite values and session expiry to Playwrig
 });
 
 it("missing d cookie gives a sign-in instruction and no value", async () => {
-  vi.stubGlobal("chrome", { cookies: { getAll: async () => [cookie("lax", false, "fixture")] } });
+  vi.stubGlobal("chrome", { cookies: { getAll: () => Promise.resolve([cookie("lax", false, "fixture")]) } });
   expect(await slackCookies.run(undefined)).toEqual({ ok: false, code: "not_signed_in", message: "Sign in to Slack in this browser profile, then request the tool again." });
 });
 
 it("real registry is described, denied before reading cookies, then allowed without logging values", async () => {
-  const getAll = vi.fn(async () => [cookie("lax", true)]);
+  const getAll = vi.fn(() => Promise.resolve([cookie("lax", true)]));
   vi.stubGlobal("chrome", { cookies: { getAll } });
   const data: Record<string, unknown> = {};
-  const storage = { get: async () => structuredClone(data), set: async (value: Record<string, unknown>) => { Object.assign(data, value); } };
+  const storage = { get: () => Promise.resolve(structuredClone(data)), set: (value: Record<string, unknown>) => { Object.assign(data, value); return Promise.resolve(); } };
   const state = new ProfileState(storage);
   const log = new RequestLog(storage);
-  const dispatch = createDispatcher(state, log, tools, { contains: async () => true }, { setBadgeText: async () => {} }, "0.1.0");
+  const dispatch = createDispatcher(state, log, tools, { contains: () => Promise.resolve(true) }, { setBadgeText: () => Promise.resolve() }, "0.1.0");
   const info = await dispatch({ id: "describe", op: "describe", protocolVersion });
   expect(info).toMatchObject({ ok: true, profile: { tools: [
     { id: "appdata.slack.cookies", section: "appdata", group: "slack", sensitive: true, enabled: false },

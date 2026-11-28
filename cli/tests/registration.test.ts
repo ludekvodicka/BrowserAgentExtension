@@ -4,7 +4,7 @@ import { extensionIdFromKey, readExtensionId } from "../../shared/extensionId.ts
 import { hostBinary, registryKey } from "../registration.ts";
 
 it("derives one extension ID from the manifest key and names the built host", () => {
-  const manifest = JSON.parse(readFileSync(new URL("../../extension/manifest.json", import.meta.url), "utf8"));
+  const manifest = JSON.parse(readFileSync(new URL("../../extension/manifest.json", import.meta.url), "utf8")) as { key: string };
   const id = extensionIdFromKey(manifest.key);
   expect(readExtensionId()).toBe(id);
   expect(id).toMatch(/^[a-p]{32}$/);
