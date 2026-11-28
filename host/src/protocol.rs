@@ -9,7 +9,8 @@ pub const PROTOCOL_VERSION: i64 = 4;
 pub const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 pub const MAX_FILE_BYTES: usize = 25 * 1024 * 1024;
 pub const MAX_REQUEST_BYTES: usize = 36 * 1024 * 1024;
-// The browser caps a host-to-extension message at 1 MiB, so file data goes in chunks of whole base64 groups.
+pub const MAX_RESPONSE_BYTES: usize = 36 * 1024 * 1024;
+// The browser caps a native message at 1 MiB, so file data travels in chunks of whole base64 groups.
 pub const FILE_CHUNK_CHARS: usize = 800_000;
 pub const PIPE_PREFIX: &str = "browser-agent-";
 pub const HOST_NAME: &str = "com.ludekvodicka.browser_agent";
@@ -63,9 +64,17 @@ pub fn is_instance_id(value: &str) -> bool {
       .all(|(group, length)| group.len() == length && group.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-fn is_base64(value: &str) -> bool {
+pub fn is_base64(value: &str) -> bool {
   let body = value.trim_end_matches('=');
   value.len() - body.len() <= 2 && body.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
+}
+
+pub fn base64_decoded_len(value: &str) -> usize {
+  if value.is_empty() {
+    return 0;
+  }
+  let padding = value.bytes().rev().take(2).take_while(|&b| b == b'=').count();
+  ((value.len() * 3) / 4).saturating_sub(padding)
 }
 
 // JavaScript's Number.isInteger accepts 4.0 as well as 4.
@@ -151,10 +160,23 @@ pub fn is_request(value: &Value) -> bool {
   }
 }
 
+pub fn is_response_file(value: &Value) -> bool {
+  let Some(file) = value.as_object() else { return false };
+  file.get("data").and_then(Value::as_str).is_some_and(is_base64)
+}
+
+pub fn is_response_chunk(value: &Value) -> bool {
+  let Some(chunk) = value.as_object() else { return false };
+  chunk.get("type").and_then(Value::as_str) == Some("responseChunk")
+    && chunk.get("id").is_some_and(is_string)
+    && chunk.get("index").and_then(integer).is_some_and(|index| index >= 0)
+    && chunk.get("data").is_some_and(is_string)
+}
+
 pub fn is_response(value: &Value) -> bool {
   let Some(response) = value.as_object() else { return false };
   match response.get("ok").and_then(Value::as_bool) {
-    Some(true) => response.get("profile").is_some_and(is_profile),
+    Some(true) => response.get("profile").is_some_and(is_profile) && response.get("file").is_none_or(is_response_file),
     Some(false) => {
       response
         .get("code")
@@ -243,9 +265,23 @@ mod tests {
   #[test]
   fn validates_responses() {
     assert!(is_response(&json!({ "ok": true, "profile": profile(), "value": 1 })));
+    assert!(is_response(
+      &json!({ "ok": true, "profile": profile(), "value": { "bytes": 3 }, "file": { "data": "QUJD" } })
+    ));
+    assert!(!is_response(&json!({ "ok": true, "profile": profile(), "file": { "data": "@@" } })));
     assert!(is_response(&json!({ "ok": false, "code": "tool_denied", "message": "no" })));
     assert!(!is_response(&json!({ "ok": false, "code": "invented", "message": "no" })));
     assert!(!is_response(&json!({ "ok": true })));
+    assert!(is_response_chunk(
+      &json!({ "type": "responseChunk", "id": "1", "index": 0, "data": "QUJD" })
+    ));
+    assert!(!is_response_chunk(
+      &json!({ "type": "responseChunk", "id": "1", "index": -1, "data": "QUJD" })
+    ));
+    assert_eq!(base64_decoded_len(""), 0);
+    assert_eq!(base64_decoded_len("AA=="), 1);
+    assert_eq!(base64_decoded_len("AAA="), 2);
+    assert_eq!(base64_decoded_len("AAAA"), 3);
   }
 
   #[test]

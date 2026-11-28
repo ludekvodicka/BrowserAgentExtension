@@ -4,7 +4,8 @@ export const maxMessageBytes = 1024 * 1024;
 // Files ride in the pipe request; Gmail takes at most 25 MB of attachments, 34 MB as base64.
 export const maxFileBytes = 25 * 1024 * 1024;
 export const maxRequestBytes = 36 * 1024 * 1024;
-// The browser caps a host-to-extension message at 1 MiB, so the host sends file data in chunks of whole base64 groups.
+export const maxResponseBytes = 36 * 1024 * 1024;
+// The browser caps a native message at 1 MiB, so file data travels in chunks of whole base64 groups.
 export const fileChunkChars = 800_000;
 export const pipePrefix = "browser-agent-";
 
@@ -15,12 +16,16 @@ export type ReadyMessage = { type: "ready"; pipe: string } | { type: "refused"; 
 // A file the caller passes to a tool: its name and base64 content.
 export type ToolFile = { name: string; data: string };
 export type FileChunkMessage = { type: "fileChunk"; id: string; index: number; name: string; data: string };
+// A file body a sensitive tool returns to the CLI's --out path, chunked across native messaging.
+export type ResponseFile = { data: string };
+export type ResponseChunkMessage = { type: "responseChunk"; id: string; index: number; data: string };
 export type PipeRequest = { protocolVersion: number } & ({ op: "describe" } | { op: "call"; tool: string; caller: string; args?: unknown; files?: ToolFile[] });
 export type ErrorCode = "access_off" | "tool_unknown" | "tool_denied" | "permission_missing" | "not_signed_in"
   | "protocol_mismatch" | "extension_disconnected" | "extension_timeout" | "extension_error"
   | "profile_not_found" | "profile_ambiguous" | "no_profiles" | "output_required"
   | "tab_missing" | "tab_not_ready" | "tool_args_invalid" | "result_too_large";
-export type PipeResponse = { ok: true; profile: ProfileInfo; value?: unknown } | { ok: false; code: ErrorCode; message: string; profile?: ProfileInfo };
+export type PipeResponse = { ok: true; profile: ProfileInfo; value?: unknown; file?: ResponseFile }
+  | { ok: false; code: ErrorCode; message: string; profile?: ProfileInfo };
 export type RelayRequest = { id: string } & PipeRequest;
 export type RelayResponse = { id: string } & PipeResponse;
 
@@ -61,6 +66,22 @@ export function isFileChunk(value: unknown): value is FileChunkMessage {
     && typeof value.name === "string" && typeof value.data === "string";
 }
 
+export function isResponseFile(value: unknown): value is ResponseFile {
+  return isRecord(value) && typeof value.data === "string" && /^[A-Za-z0-9+/]*={0,2}$/.test(value.data);
+}
+
+export function isResponseChunk(value: unknown): value is ResponseChunkMessage {
+  return isRecord(value) && value.type === "responseChunk" && typeof value.id === "string"
+    && Number.isInteger(value.index) && (value.index as number) >= 0 && typeof value.data === "string";
+}
+
+export function base64ByteLength(data: string): number {
+  if (!data.length)
+    return 0;
+  const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+  return Math.max(0, Math.floor((data.length * 3) / 4) - padding);
+}
+
 const errorCodes: readonly ErrorCode[] = ["access_off", "tool_unknown", "tool_denied", "permission_missing", "not_signed_in",
   "protocol_mismatch", "extension_disconnected", "extension_timeout", "extension_error", "profile_not_found",
   "profile_ambiguous", "no_profiles", "output_required", "tab_missing", "tab_not_ready", "tool_args_invalid", "result_too_large"];
@@ -69,7 +90,7 @@ export function isResponse(value: unknown): value is PipeResponse {
   if (!isRecord(value))
     return false;
   if (value.ok === true)
-    return isProfile(value.profile);
+    return isProfile(value.profile) && (value.file === undefined || isResponseFile(value.file));
   else if (value.ok === false)
     return errorCodes.some(code => code === value.code) && typeof value.message === "string"
       && (value.profile === undefined || isProfile(value.profile));

@@ -1,6 +1,6 @@
-import type { ToolFile } from "../../../shared/protocol.ts";
+import type { ResponseFile, ToolFile } from "../../../shared/protocol.ts";
 
-export type ToolResult = { ok: true; value: unknown }
+export type ToolResult = { ok: true; value: unknown; file?: ResponseFile }
   | { ok: false; code: "not_signed_in" | "extension_error" | "tab_missing" | "tab_not_ready" | "tool_args_invalid" | "result_too_large" | "permission_missing" | "tool_denied"; message: string };
 
 export type ToolFailure = Extract<ToolResult, { ok: false }>;

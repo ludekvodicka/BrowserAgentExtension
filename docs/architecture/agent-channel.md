@@ -42,10 +42,15 @@ Reasons:
   the call's `files`. The host refuses arguments over 1 MiB or files over 25 MB, and gives a call
   with files 30 seconds instead of 15. Only a tool marked `acceptsFiles` receives files; the
   dispatcher refuses them for any other tool, so a file cannot reach a tool that was not built for it.
-- **Response size:** the dispatcher refuses every response over 900,000 JSON characters or the
-  transport's 1 MiB UTF-8 byte cap with `result_too_large`, before logging its outcome and sending it.
-  The small refusal omits the value and profile metadata, which can itself exceed the cap. Callers
-  should reduce their page limit; the native host stays connected.
+- **Response size and binary files:** the dispatcher refuses every metadata response over 900,000
+  JSON characters or the transport's 1 MiB UTF-8 byte cap with `result_too_large`, before logging
+  its outcome and sending it. The small refusal omits the value and profile metadata, which can
+  itself exceed the cap. Sensitive tools that return a binary file body (such as `page.download`,
+  up to 25 MiB, `maxFileBytes`) return it in `result.file` (`{ data }` base64): `NativeConnection`
+  sends it as ordered `responseChunk` messages of 800,000 base64 characters before the header
+  `RelayResponse`, and the host reassembles it into `response.file` on the pipe (capped at
+  `maxResponseBytes` = 36 MiB). Callers should reduce their page limit for oversized JSON; the
+  native host stays connected.
 - **Lifetime:** the open native port keeps the service worker alive; a `reconnect` alarm reopens a lost
   port within a minute. When the port closes, the host fails pending requests with
   `extension_disconnected`, exits, and its endpoint disappears. On macOS the run directory is mode
@@ -215,7 +220,7 @@ Reasons:
 | Gmail attachment downloads | `extension/src/tools/appdata/gmail/gmailAttachments.ts` |
 | Gmail draft (compose link) | `extension/src/tools/appdata/gmail/gmailDraft.ts` |
 | Gmail reply, compose filling and attaching | `extension/src/tools/appdata/gmail/gmailReply.ts`, `gmailComposePage.ts`, `fillCompose` in `gmailTabs.ts` |
-| File chunks (host send, extension join) | `host/src/host.rs`, `extension/src/connection.ts` |
+| File chunks (host send/reassemble, extension join/send) | `host/src/host.rs`, `extension/src/connection.ts` |
 | Open a tab | `extension/src/tools/browser/tabs/tabsOpen.ts` |
 | Reload the extension | `extension/src/tools/browser/extension/extensionReload.ts` |
 | Close an agent tab, record of agent tabs | `extension/src/tools/browser/tabs/tabsClose.ts`, `extension/src/tools/browser/tabs/agentTabs.ts` |
@@ -223,6 +228,7 @@ Reasons:
 | Page tools, argument validation and frame routing | `extension/src/tools/page/pageTools.ts` |
 | DOM snapshots, locators and actions | `extension/src/tools/page/pageDocument.ts` |
 | Trusted input and capture through the debugger | `extension/src/tools/page/trustedTools.ts`, see [Trusted input](trusted-input.md) |
+| File downloads on approved sites | `extension/src/tools/page/pageDownload.ts`, `pageDownloadPage.ts`, see [File downloads](page-download.md) |
 | Exact-origin approvals | `extension/src/tools/page/siteAccess.ts` |
 | Site approval UI and trusted extension messages | `extension/src/siteAccessPanel.ts`, `extension/src/siteAccessMessages.ts`, `extension/src/extensionPages.ts` |
 | Popup and settings page ([Settings page](settings-page.md)) | `extension/src/popup.ts`, `extension/src/options.ts`, `extension/popup.html`, `extension/options.html` |
@@ -261,11 +267,12 @@ Reasons:
 
 Page control uses DOM scripting through `chrome.scripting`. The registry adds `page.tabs`,
 `page.requestAccess`, `page.accessStatus`, `page.snapshot`, `page.act`, `page.read`, `page.waitFor`
-and `page.screenshot`, and the trusted tools `page.input` and `page.capture`, which send real input and
-capture through `chrome.debugger` ([Trusted input](trusted-input.md)). All retain the master switch,
-per-tool grants and request log. The settings page shows two switch cards for them: each entry of the
-group's `switches` makes `renderSwitchCard` draw one checkbox for its tools, and `Grants.setGroupEnabled` writes
-those tool IDs in one update. The
+and `page.screenshot`, the trusted tools `page.input` and `page.capture` through `chrome.debugger`
+([Trusted input](trusted-input.md)), and `page.download` for same-origin file downloads into `--out`
+([File downloads](page-download.md)). All retain the master switch, per-tool grants and request log.
+The settings page shows three switch cards for them: each entry of the group's `switches` makes
+`renderSwitchCard` draw one checkbox for its tools, and `Grants.setGroupEnabled` writes those tool
+IDs in one update. The
 dispatcher still checks each tool ID, so stored state and older profiles stay valid; a profile with
 only some page tools on shows the switch as indeterminate until it is toggled. A group switch has no
 site prompt, so `setGroupEnabled` refuses tools with host permissions.
@@ -437,10 +444,11 @@ tools. Handle a mismatch independently for each profile, since profiles may have
 ```
 
 Requests are capped at 36 MiB; argument envelopes must fit below 1 MiB and decoded files at
-25 MiB. Responses are capped at 900,000 JSON characters and 1 MiB UTF-8, excluding the trailing
-LF; allow that extra byte while framing. Host calls time out after 15 seconds, or 30 seconds
-with files. Use a client deadline slightly longer than the host's call deadline if the explicit
-timeout response matters. An idle incomplete request is disconnected after 15 seconds. A slow
+25 MiB. Standard responses are capped at 900,000 JSON characters and 1 MiB UTF-8; responses carrying
+a binary `file` body (`{ data }` base64, up to 25 MiB decoded) may reach 36 MiB (`maxResponseBytes`),
+excluding the trailing LF; allow that extra byte while framing. Host calls time out after 30
+seconds. Use a client deadline slightly longer than the host's call deadline if the explicit timeout
+response matters. An idle incomplete request is disconnected after 15 seconds. A slow
 or disconnected profile is not an empty meeting list; retain that distinction in a polling client.
 
 ### Refusals

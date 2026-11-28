@@ -1,4 +1,4 @@
-import { maxMessageBytes, protocolVersion } from "../../shared/protocol.ts";
+import { base64ByteLength, maxFileBytes, maxMessageBytes, protocolVersion } from "../../shared/protocol.ts";
 import type { ErrorCode, ProfileInfo, RelayRequest, RelayResponse } from "../../shared/protocol.ts";
 import type { ProfileState, ProfileStateData } from "./profileState.ts";
 import type { RequestLog } from "./requestLog.ts";
@@ -17,10 +17,15 @@ export function createDispatcher(state: ProfileState, log: RequestLog, tools: re
     const profile = () => describeProfile(current, tools, version);
     const name = () => current.label || current.instanceId;
     async function finish(response: RelayResponse, quiet = false): Promise<RelayResponse> {
-      const json = JSON.stringify(response);
+      const file = response.ok ? response.file : undefined;
+      const envelope = file !== undefined && response.ok ? { id: response.id, ok: true as const, profile: response.profile, value: response.value } : response;
+      const json = JSON.stringify(envelope);
       if (json.length > 900_000 || new TextEncoder().encode(json).length > maxMessageBytes)
         response = { id: request.id, ok: false, code: "result_too_large",
           message: `${name().slice(0, 128)}: Result is too large; request a smaller page (lower limit).` };
+      else if (file !== undefined && base64ByteLength(file.data) > maxFileBytes)
+        response = { id: request.id, ok: false, code: "result_too_large",
+          message: `${name().slice(0, 128)}: File exceeds the 25 MB limit and was not written.` };
       if (request.op === "call" && (!quiet || !response.ok))
         await log.add({ at: new Date().toISOString(), tool: request.tool, caller: request.caller, outcome: response.ok ? "ok" : response.code });
       if (!response.ok)
@@ -59,9 +64,12 @@ export function createDispatcher(state: ProfileState, log: RequestLog, tools: re
         if (!current.agentAccess || !current.enabledTools.includes(tool.id))
           return refuse(current.agentAccess ? "tool_denied" : "access_off", "Access was revoked before the tool started.");
         const result = await tool.run(request.args, request.files ?? [], { caller: request.caller });
-        if (result.ok)
-          return finish({ id: request.id, ok: true, profile: profile(), value: result.value }, tool.quiet);
-        else if (result.ok === false)
+        if (result.ok) {
+          if (result.file !== undefined && !tool.sensitive)
+            return refuse("extension_error", "Only a sensitive tool may return a file body.");
+          return finish({ id: request.id, ok: true, profile: profile(), value: result.value,
+            ...(result.file !== undefined ? { file: result.file } : {}) }, tool.quiet);
+        } else if (result.ok === false)
           return refuse(result.code, result.message);
         else throw new Error("Unknown tool result.");
       } catch {

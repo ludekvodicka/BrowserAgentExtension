@@ -3,7 +3,7 @@
 
 use crate::endpoint::{self, Listener, Stream};
 use crate::frame;
-use crate::protocol::{self, FILE_CHUNK_CHARS, MAX_FILE_BYTES, MAX_MESSAGE_BYTES, MAX_REQUEST_BYTES, PROTOCOL_VERSION};
+use crate::protocol::{self, FILE_CHUNK_CHARS, MAX_FILE_BYTES, MAX_MESSAGE_BYTES, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, PROTOCOL_VERSION};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::future::Future;
@@ -27,7 +27,7 @@ pub struct Timing {
 
 impl Timing {
   pub const PRODUCTION: Timing = Timing {
-    request: Duration::from_secs(15),
+    request: Duration::from_secs(30),
     request_with_files: Duration::from_secs(30),
     idle: Duration::from_secs(15),
     bind_retry: Duration::from_millis(500),
@@ -43,10 +43,23 @@ enum Output {
   Flush(oneshot::Sender<()>),
 }
 
+struct ResponseChunks {
+  next_index: usize,
+  data: String,
+}
+
+enum ChunkOutcome {
+  Buffered,
+  Ignored,
+  TooLarge,
+  OutOfOrder,
+}
+
 struct Pending {
   stopped: bool,
   next_id: u64,
   waiting: HashMap<String, oneshot::Sender<Value>>,
+  response_chunks: HashMap<String, ResponseChunks>,
 }
 
 struct Shared {
@@ -65,14 +78,57 @@ impl Shared {
     let _ = self.output.send(Output::Frame(frame));
   }
 
-  fn finish(&self, id: &str, response: Value) {
-    if let Some(waiter) = self.pending.lock().unwrap().waiting.remove(id) {
+  fn push_response_chunk(&self, id: &str, index: usize, data: &str) -> ChunkOutcome {
+    let mut pending = self.pending.lock().unwrap();
+    if !pending.waiting.contains_key(id) {
+      return ChunkOutcome::Ignored;
+    }
+    let entry = pending.response_chunks.entry(id.to_owned()).or_insert_with(|| ResponseChunks {
+      next_index: 0,
+      data: String::new(),
+    });
+    if index != entry.next_index {
+      return ChunkOutcome::OutOfOrder;
+    }
+    entry.next_index += 1;
+    entry.data.push_str(data);
+    if entry.data.len() > MAX_RESPONSE_BYTES || protocol::base64_decoded_len(&entry.data) > MAX_FILE_BYTES {
+      pending.response_chunks.remove(id);
+      if let Some(waiter) = pending.waiting.remove(id) {
+        let _ = waiter.send(self.failure("result_too_large", "File exceeds the 25 MB limit and was not written."));
+      }
+      return ChunkOutcome::TooLarge;
+    }
+    ChunkOutcome::Buffered
+  }
+
+  fn finish(&self, id: &str, mut response: Value) -> bool {
+    let (waiter, chunks) = {
+      let mut pending = self.pending.lock().unwrap();
+      (pending.waiting.remove(id), pending.response_chunks.remove(id))
+    };
+    if let Some(chunks) = chunks
+      && response.get("ok").and_then(Value::as_bool) == Some(true)
+    {
+      if !protocol::is_base64(&chunks.data) {
+        return false;
+      }
+      if protocol::base64_decoded_len(&chunks.data) > MAX_FILE_BYTES {
+        response = self.failure("result_too_large", "File exceeds the 25 MB limit and was not written.");
+      } else {
+        response["file"] = json!({ "data": chunks.data });
+      }
+    }
+    if let Some(waiter) = waiter {
       let _ = waiter.send(response);
     }
+    true
   }
 
   fn forget(&self, id: &str) {
-    self.pending.lock().unwrap().waiting.remove(id);
+    let mut pending = self.pending.lock().unwrap();
+    pending.waiting.remove(id);
+    pending.response_chunks.remove(id);
   }
 }
 
@@ -131,6 +187,7 @@ pub async fn run(
       stopped: false,
       next_id: 0,
       waiting: HashMap::new(),
+      response_chunks: HashMap::new(),
     }),
     output: output_tx,
     timing,
@@ -166,14 +223,26 @@ pub async fn run(
           }
         }
         Some(Input::Message(message)) => {
-          let id = message.get("id").and_then(Value::as_str).map(str::to_owned);
-          match id {
-            Some(id) if listener.is_some() && protocol::is_response(&message) => {
-              let mut response = message;
-              response.as_object_mut().expect("a response is an object").remove("id");
-              shared.finish(&id, response);
+          if listener.is_some() && protocol::is_response_chunk(&message) {
+            let id = message["id"].as_str().expect("validated chunk id");
+            let index = protocol::integer(&message["index"]).expect("validated chunk index") as usize;
+            let data = message["data"].as_str().expect("validated chunk data");
+            match shared.push_response_chunk(id, index, data) {
+              ChunkOutcome::Buffered | ChunkOutcome::Ignored | ChunkOutcome::TooLarge => {}
+              ChunkOutcome::OutOfOrder => break 1,
             }
-            _ => break 1,
+          } else {
+            let id = message.get("id").and_then(Value::as_str).map(str::to_owned);
+            match id {
+              Some(id) if listener.is_some() && protocol::is_response(&message) => {
+                let mut response = message;
+                response.as_object_mut().expect("a response is an object").remove("id");
+                if !shared.finish(&id, response) {
+                  break 1;
+                }
+              }
+              _ => break 1,
+            }
           }
         }
         Some(Input::Invalid) => break 1,
@@ -215,6 +284,7 @@ pub async fn run(
   let waiting: Vec<_> = {
     let mut pending = shared.pending.lock().unwrap();
     pending.stopped = true;
+    pending.response_chunks.clear();
     pending.waiting.drain().map(|(_, waiter)| waiter).collect()
   };
   for waiter in waiting {

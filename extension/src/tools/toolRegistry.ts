@@ -13,6 +13,7 @@ import { extensionReload } from "./browser/extension/extensionReload.ts";
 import { googleMeet, zoom, teams } from "./meetings/web/meetingTools.ts";
 import { pageTools } from "./page/pageTools.ts";
 import { trustedPageTools } from "./page/trustedTools.ts";
+import { pageDownload } from "./page/pageDownload.ts";
 import { debugTools } from "./debug/debugTools.ts";
 import { pageStatus } from "./page/pageStatus.ts";
 
@@ -22,8 +23,10 @@ export const groups: ToolGroup[] = [{ section: "appdata", id: "slack", title: "S
   { section: "page", id: "control", title: "Page control", panel: "siteAccess", permissionNote: "Only on the approved sites above.",
     switches: [{ id: "page", title: "Allow page control on approved sites", tools: pageTools.map(tool => tool.id) },
       { id: "trusted", title: "Allow real mouse, keyboard and screenshots on approved sites", tools: trustedPageTools.map(tool => tool.id),
-        note: "Only on the approved sites above, through the browser's debugger: the browser shows a \"debugging this browser\" bar while the agent works, and Cancel there stops it." }] },
+        note: "Only on the approved sites above, through the browser's debugger: the browser shows a \"debugging this browser\" bar while the agent works, and Cancel there stops it." },
+      { id: "download", title: "Allow file downloads from approved sites", tools: [pageDownload.id],
+        note: "Only from the approved sites above, into the agent's output file (up to 25 MB), without opening the browser's Save dialog." }] },
   { section: "debug", id: "console", title: "Debug", panel: "debugAccess", permissionNote: "Only while a time-limited approval above is active." }];
-export const tools: BrowserTool[] = [slackCookies, slackApi, outlookMail, gmailSearch, gmailThread, gmailAttachments, gmailDraft, gmailReply, tabsOpen, tabsClose, extensionReload, googleMeet, zoom, teams, ...pageTools, ...trustedPageTools, ...debugTools];
+export const tools: BrowserTool[] = [slackCookies, slackApi, outlookMail, gmailSearch, gmailThread, gmailAttachments, gmailDraft, gmailReply, tabsOpen, tabsClose, extensionReload, googleMeet, zoom, teams, ...pageTools, ...trustedPageTools, pageDownload, ...debugTools];
 // Polled every second while the popup or the settings page is open.
 export const statusSources: (() => Promise<LiveStatus>)[] = [pageStatus];

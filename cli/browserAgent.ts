@@ -94,11 +94,15 @@ export async function runCli(argv: string[]): Promise<{ exitCode: number; output
       const response = await requestPipe(pipe, { op: "call", protocolVersion, tool: toolId, caller, ...(args ? { args } : {}), ...(files.length ? { files } : {}) });
       if (!response.ok)
         return { exitCode: 3, output: { ...response, ...(response.profile ? { profile: summarizeProfile(response.profile) } : {}) } };
-      if (!out && response.profile.tools.find(item => item.id === toolId)?.sensitive !== false)
+      if (!out && (response.file !== undefined || response.profile.tools.find(item => item.id === toolId)?.sensitive !== false))
         return { exitCode: 3, output: { ok: false, code: "output_required", message: "This tool now requires --out <file>. Its value was not printed." } };
       const summary = summarizeProfile(response.profile);
       if (out) {
         const path = resolve(out);
+        if (response.file !== undefined) {
+          writeFileSync(path, Buffer.from(response.file.data, "base64"), { mode: 0o600 });
+          return { exitCode: 0, output: { ok: true, profile: summary, wrote: path, value: response.value } };
+        }
         const expectedMime = imageExtensions[extname(path).toLowerCase()];
         if (expectedMime && isRecord(response.value) && typeof response.value.dataUrl === "string") {
           const match = /^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(response.value.dataUrl);

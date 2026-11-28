@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { NativeConnection } from "../src/connection.ts";
-import { protocolVersion } from "../../shared/protocol.ts";
-import type { ProfileInfo } from "../../shared/protocol.ts";
+import { fileChunkChars, protocolVersion } from "../../shared/protocol.ts";
+import type { ProfileInfo, RelayResponse } from "../../shared/protocol.ts";
 
 afterEach(() => vi.useRealTimers());
 function event() {
@@ -19,7 +19,7 @@ function setup() {
   }) };
   const alarms = { create: vi.fn(async () => {}), onAlarm: event() };
   const profile: ProfileInfo = { instanceId: "00000000-0000-4000-8000-000000000000", label: null, agentAccess: false, extensionVersion: "0.1.0", protocolVersion, tools: [] };
-  const dispatch = vi.fn(async (request) => ({ id: request.id, ok: true as const, profile }));
+  const dispatch = vi.fn(async (request): Promise<RelayResponse> => ({ id: request.id, ok: true as const, profile }));
   const connection = new NativeConnection(runtime, alarms as unknown as Pick<typeof chrome.alarms, "create" | "onAlarm">, async () => profile, dispatch);
   return { connection, runtime, alarms, ports, profile, dispatch };
 }
@@ -77,4 +77,31 @@ it("handshake timeout and refusal close the old port, allowing a fresh connectio
   s.connection.connect();
   s.ports[1].onMessage.emit({ type: "refused", code: "protocol_mismatch", message: "Update both components." });
   expect(s.connection.getStatus()).toEqual({ state: "disconnected", error: "Update both components." });
+});
+
+it("sends a response file in ordered responseChunks under the native cap, followed by the header response", async () => {
+  const s = setup();
+  const big = "QUJD".repeat((fileChunkChars + 4000) / 4);
+  s.dispatch.mockResolvedValueOnce({ id: "big", ok: true, profile: s.profile, value: { bytes: 603_000 }, file: { data: big } });
+  s.dispatch.mockResolvedValueOnce({ id: "empty", ok: true, profile: s.profile, value: { bytes: 0 }, file: { data: "" } });
+  s.connection.start();
+  await Promise.resolve();
+  s.ports[0].onMessage.emit({ type: "ready", pipe: "fixture" });
+  s.ports[0].postMessage.mockClear();
+
+  s.ports[0].onMessage.emit({ id: "big", op: "call", protocolVersion, tool: "fixture", caller: "test" });
+  await Promise.resolve();
+  expect(s.ports[0].postMessage.mock.calls.map(([msg]) => msg)).toEqual([
+    { type: "responseChunk", id: "big", index: 0, data: big.slice(0, fileChunkChars) },
+    { type: "responseChunk", id: "big", index: 1, data: big.slice(fileChunkChars) },
+    { id: "big", ok: true, profile: s.profile, value: { bytes: 603_000 } },
+  ]);
+
+  s.ports[0].postMessage.mockClear();
+  s.ports[0].onMessage.emit({ id: "empty", op: "call", protocolVersion, tool: "fixture", caller: "test" });
+  await Promise.resolve();
+  expect(s.ports[0].postMessage.mock.calls.map(([msg]) => msg)).toEqual([
+    { type: "responseChunk", id: "empty", index: 0, data: "" },
+    { id: "empty", ok: true, profile: s.profile, value: { bytes: 0 } },
+  ]);
 });

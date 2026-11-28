@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import type { Socket } from "node:net";
 import { join } from "node:path";
@@ -185,4 +185,81 @@ it("duplicate labels refuse the call and identify both instances", async () => {
 it("invalid CLI grammar exits 2 before discovery", async () => {
   for (const argv of [[], ["unknown"], ["list", "extra"], ["call"], ["call", "work", "tool", "--out"], ["call", "work", "tool", "--bad", "x"]])
     expect(await runCli(argv)).toMatchObject({ exitCode: 2, output: { code: "usage" } });
+});
+
+it("writes response.file binary bytes (> 1 MiB) directly to --out, prints metadata only, and writes nothing on refusal", async () => {
+  const id = randomUUID();
+  const profile: ProfileInfo = { instanceId: id, label: null, agentAccess: true, extensionVersion: "0.8.0", protocolVersion,
+    tools: [{ id: "page.download", section: "page", group: "control", title: "Download a file from an approved site (file only)", hosts: [], sensitive: true, enabled: true }] };
+  const payload = Buffer.alloc(1_200_005);
+  for (let i = 0; i < payload.length; i++)
+    payload[i] = (i * 17 + 3) & 0xff;
+  let mode: "ok" | "too_large" = "ok";
+  const sockets = new Set<Socket>();
+  const server = createServer(socket => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    socket.on("error", () => {});
+    let buffer = "";
+    socket.on("data", chunk => {
+      buffer += chunk.toString();
+      if (!buffer.includes("\n"))
+        return;
+      const request: PipeRequest = JSON.parse(buffer.split("\n")[0]);
+      if (request.op === "describe")
+        socket.end(JSON.stringify({ ok: true, profile }) + "\n");
+      else if (mode === "too_large")
+        socket.end(JSON.stringify({ ok: false, code: "result_too_large", message: "The file exceeds the 25 MB download limit and was not written." }) + "\n");
+      else
+        socket.end(JSON.stringify({
+          ok: true,
+          profile,
+          value: { url: "https://docs.example/a.docx", finalUrl: "https://docs.example/a.docx", status: 200,
+            mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", fileName: "a.docx", bytes: payload.length },
+          file: { data: payload.toString("base64") },
+        }) + "\n");
+    });
+  });
+  const pipe = profileEndpoint(id);
+  if (process.platform === "darwin")
+    mkdirSync(endpointDirectory(), { recursive: true, mode: 0o700 });
+  server.listen(pipe);
+  await once(server, "listening");
+  cleanup.push(() => { sockets.forEach(socket => socket.destroy()); server.close(); });
+
+  // Without --out, CLI refuses with output_required before sending a call.
+  expect(await runCli(["call", id, "page.download", "--args", '{"tabId":7,"url":"https://docs.example/a.docx"}']))
+    .toMatchObject({ exitCode: 3, output: { code: "output_required" } });
+
+  const base = fileURLToPath(new URL("../../../.aidocs/temp/", import.meta.url));
+  mkdirSync(base, { recursive: true });
+  const directory = mkdtempSync(join(base, "browser-agent-dl-"));
+  cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+
+  const out = join(directory, "report.docx");
+  const ok = await runCli(["call", id, "page.download", "--args", '{"tabId":7,"url":"https://docs.example/a.docx"}', "--out", out]);
+  expect(ok).toMatchObject({
+    exitCode: 0,
+    output: {
+      ok: true,
+      wrote: out,
+      value: {
+        url: "https://docs.example/a.docx",
+        finalUrl: "https://docs.example/a.docx",
+        status: 200,
+        mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        fileName: "a.docx",
+        bytes: payload.length,
+      },
+    },
+  });
+  expect(ok.output).not.toHaveProperty("file");
+  expect(JSON.stringify(ok.output)).not.toContain(payload.toString("base64").slice(0, 32));
+  expect(readFileSync(out).equals(payload)).toBe(true);
+
+  mode = "too_large";
+  const missingOut = join(directory, "too-big.docx");
+  const refused = await runCli(["call", id, "page.download", "--args", '{"tabId":7,"url":"https://docs.example/huge.docx"}', "--out", missingOut]);
+  expect(refused).toMatchObject({ exitCode: 3, output: { code: "result_too_large" } });
+  expect(existsSync(missingOut)).toBe(false);
 });

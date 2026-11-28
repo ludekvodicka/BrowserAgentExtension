@@ -60,6 +60,7 @@ it("real registry is described, denied before reading cookies, then allowed with
     { id: "page.screenshot", section: "page", group: "control", sensitive: true, enabled: false },
     { id: "page.input", section: "page", group: "control", sensitive: false, enabled: false },
     { id: "page.capture", section: "page", group: "control", sensitive: true, enabled: false },
+    { id: "page.download", section: "page", group: "control", sensitive: true, enabled: false },
     { id: "debug.requestAccess", section: "debug", group: "console", sensitive: false, enabled: false },
     { id: "debug.chrome", section: "debug", group: "console", sensitive: false, enabled: false },
     { id: "debug.evaluate", section: "debug", group: "console", sensitive: true, enabled: false },

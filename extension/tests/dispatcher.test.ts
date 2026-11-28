@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { isResponse, maxMessageBytes, protocolVersion } from "../../shared/protocol.ts";
+import { isResponse, maxFileBytes, maxMessageBytes, protocolVersion } from "../../shared/protocol.ts";
 import type { RelayRequest } from "../../shared/protocol.ts";
 import { createDispatcher } from "../src/dispatcher.ts";
 import { ProfileState } from "../src/profileState.ts";
@@ -159,4 +159,24 @@ it("guards describe and refusal responses even when profile metadata is oversize
 
 it.each(["tab_missing", "tab_not_ready", "tool_args_invalid", "result_too_large"] as const)("accepts the v3 refusal %s", code => {
   expect(isResponse({ ok: false, code, message: "fixture" })).toBe(true);
+});
+
+it("allows a sensitive tool to return a file up to 25 MB, refuses over 25 MB and refuses non-sensitive file results", async () => {
+  const s = setup();
+  await s.state.setAgentAccess(true);
+  await s.state.setEnabledTools([s.tool.id]);
+  const big = "QUJD".repeat(400_000);
+  vi.mocked(s.tool.run).mockResolvedValueOnce({ ok: true, value: { bytes: 1_200_000 }, file: { data: big } });
+  const ok = await s.dispatch(s.request);
+  expect(ok).toMatchObject({ ok: true, value: { bytes: 1_200_000 }, file: { data: big } });
+
+  const overCap = "A".repeat(Math.ceil((maxFileBytes + 3) / 3) * 4);
+  vi.mocked(s.tool.run).mockResolvedValueOnce({ ok: true, value: { bytes: maxFileBytes + 3 }, file: { data: overCap } });
+  const refused = await s.dispatch(s.request);
+  expect(refused).toMatchObject({ ok: false, code: "result_too_large" });
+  expect(refused).not.toHaveProperty("file");
+
+  Object.assign(s.tool, { sensitive: false });
+  vi.mocked(s.tool.run).mockResolvedValueOnce({ ok: true, value: { bytes: 3 }, file: { data: "QUJD" } });
+  expect(await s.dispatch(s.request)).toMatchObject({ ok: false, code: "extension_error" });
 });

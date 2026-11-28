@@ -32,6 +32,7 @@ the agent must leave the final Send or Submit to you.
 | Page control | List, inspect, read, wait and operate approved pages | Page text, buttons and fields; waits, clicks, typing and choices on sites you approved. You press the final send |
 | Page control | Screenshot | The visible active tab, written only to the agent's output file after you click the extension icon on that tab |
 | Page control | Real mouse, keyboard and screenshots (own switch) | Clicks, typing and key shortcuts that sites accept only from a person, and a screenshot without your click, on approved sites, through the browser's debugger |
+| Page control | Download a file (own switch) | A file fetched from an approved site using your tab's session, written only into the agent's `--out` file (up to 25 MB) without opening a Save dialog |
 | Debug | Time-limited debug access | After you approve a stated reason for 10 minutes or 1 hour, calls to the extension's own browser APIs (tabs, windows, permissions) or JavaScript in a tab (file only), to find out why a tool sees nothing |
 
 The Meetings tools are what [Meeting Recorder](https://github.com/ludekvodicka/MeetingRecorder) uses to
@@ -146,9 +147,11 @@ work is done.
 
 ### What the switch allows
 
-The Page control section of the settings page has two switches. **Allow page control on approved sites** turns the page
+The Page control section of the settings page has three switches. **Allow page control on approved sites** turns the page
 tools below on or off together. **Allow real mouse, keyboard and screenshots on approved sites**
-(off by default) adds the two trusted tools at the end of the table. **Where** the agent may use
+(off by default) adds the two trusted tools. **Allow file downloads from approved sites** (off by
+default) adds `page.download`, which writes a file up to 25 MB into `--out` without opening the
+browser's Save dialog. **Where** the agent may use
 them is the list of approved sites above. A switch and an approved site are both needed, and Agent
 access must be on. The switches include these tools:
 
@@ -164,6 +167,7 @@ access must be on. The switches include these tools:
 | Capture the visible page | Save a screenshot of the visible tab into a file, after you click the extension icon on that tab |
 | Trusted mouse and keyboard input (second switch) | Click, hover, type, fill, press keys and shortcuts, scroll with the wheel, as a person does |
 | Capture the page without a click (second switch) | Save a screenshot of an approved tab into a file at any time |
+| Download a file from an approved site (third switch) | Fetch a same-origin file from an approved tab into `--out` (up to 25 MB) without opening a Save dialog |
 
 The second switch is separate because the trusted tools work through the browser's debugger, which
 shows its bar over the pages and resizes them while it works, and because real input can do what
@@ -215,6 +219,7 @@ node cli/browserAgent.ts call work page.input --args '{"tabId":42,"action":"type
 node cli/browserAgent.ts call work page.input --args '{"tabId":42,"action":"press","key":"Control+Shift+E"}' --caller codex
 node cli/browserAgent.ts call work page.input --args '{"tabId":42,"steps":[{"ref":"<editor ref>","action":"click"},{"action":"press","key":"ArrowDown","repeat":3},{"action":"wait","ms":200},{"action":"type","text":"Updated."}]}' --caller codex
 node cli/browserAgent.ts call work page.capture --args '{"tabId":42,"format":"png","clip":{"x":0,"y":0,"width":800,"height":600}}' --out capture.png --caller codex
+node cli/browserAgent.ts call work page.download --args '{"tabId":42,"url":"https://support.example/files/report.pdf"}' --out report.pdf --caller codex
 ```
 
 Poll `page.accessStatus` while waiting; each call returns immediately. After denial or expiry, a new

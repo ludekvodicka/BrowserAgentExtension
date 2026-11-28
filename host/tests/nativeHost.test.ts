@@ -52,12 +52,12 @@ function messages(stream: NodeJS.ReadableStream) {
 function client(pipe: string, version = protocolVersion, request: object = { op: "describe", protocolVersion: version }) {
   const socket = createConnection(pipe);
   cleanups.push(() => socket.destroy());
-  let text = "";
-  const response = new Promise<{ ok: boolean; code?: string; value?: unknown }>((resolve, reject) => {
+  const chunks: Buffer[] = [];
+  const response = new Promise<{ ok: boolean; code?: string; value?: unknown; file?: { data: string } }>((resolve, reject) => {
     socket.on("data", chunk => {
-      text += chunk.toString();
-      if (text.includes("\n"))
-        resolve(JSON.parse(text));
+      chunks.push(chunk);
+      if (chunk.includes(10))
+        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
     });
     socket.on("error", reject);
   });
@@ -108,6 +108,50 @@ it("sends a call's files in ordered chunks under the native message cap, then th
   expect(new Set(chunks.map(chunk => chunk.id)).size).toBe(1);
   const call = await h.next() as RelayRequest;
   expect(call).toEqual({ op: "call", protocolVersion, tool: "fixture", caller: "test", args: { a: 1 }, id: chunks[0].id });
+});
+
+it("reassembles ordered responseChunks larger than one native message and attaches file to the pipe response", async () => {
+  const h = host();
+  const p = profile();
+  const { pipe } = await ready(h, p);
+  const pending = client(pipe, protocolVersion, { op: "call", protocolVersion, tool: "fixture", caller: "test" });
+  const call = await h.next() as RelayRequest;
+  const big = "QUJD".repeat(450_000); // 1.8M base64 chars (~1.35 MB decoded) > 1 MiB native message cap.
+  h.child.stdin.write(encodeFrame({ type: "responseChunk", id: call.id, index: 0, data: big.slice(0, fileChunkChars) }));
+  h.child.stdin.write(encodeFrame({ type: "responseChunk", id: call.id, index: 1, data: big.slice(fileChunkChars, fileChunkChars * 2) }));
+  h.child.stdin.write(encodeFrame({ type: "responseChunk", id: call.id, index: 2, data: big.slice(fileChunkChars * 2) }));
+  h.child.stdin.write(encodeFrame({ id: call.id, ok: true, profile: p, value: { bytes: 1_350_000 } }));
+  const response = await pending;
+  expect(response.ok).toBe(true);
+  expect(response.value).toEqual({ bytes: 1_350_000 });
+  expect(response.file).toEqual({ data: big });
+
+  // Empty file (0 bytes) also arrives as response.file.
+  const emptyPending = client(pipe, protocolVersion, { op: "call", protocolVersion, tool: "fixture", caller: "test" });
+  const emptyCall = await h.next() as RelayRequest;
+  h.child.stdin.write(encodeFrame({ type: "responseChunk", id: emptyCall.id, index: 0, data: "" }));
+  h.child.stdin.write(encodeFrame({ id: emptyCall.id, ok: true, profile: p, value: { bytes: 0 } }));
+  expect(await emptyPending).toMatchObject({ ok: true, value: { bytes: 0 }, file: { data: "" } });
+});
+
+it("refuses responseChunks exceeding 25 MB with result_too_large and exits 1 on out-of-order chunks", async () => {
+  const h = host();
+  const p = profile();
+  const { pipe } = await ready(h, p);
+  const pending = client(pipe, protocolVersion, { op: "call", protocolVersion, tool: "fixture", caller: "test" });
+  const call = await h.next() as RelayRequest;
+  const chunk = "A".repeat(fileChunkChars);
+  const count = Math.ceil((maxFileBytes * 4) / 3 / fileChunkChars) + 1;
+  for (let index = 0; index < count; index++)
+    h.child.stdin.write(encodeFrame({ type: "responseChunk", id: call.id, index, data: chunk }));
+  expect(await pending).toMatchObject({ ok: false, code: "result_too_large" });
+
+  // Out-of-order chunk closes the host with exit 1.
+  const badPending = client(pipe, protocolVersion, { op: "call", protocolVersion, tool: "fixture", caller: "test" });
+  const badCall = await h.next() as RelayRequest;
+  h.child.stdin.write(encodeFrame({ type: "responseChunk", id: badCall.id, index: 1, data: "QUJD" }));
+  expect(await badPending).toMatchObject({ ok: false, code: "extension_disconnected" });
+  expect((await h.exited)[0]).toBe(1);
 });
 
 it("refuses files over 25 MB without relaying anything", async () => {

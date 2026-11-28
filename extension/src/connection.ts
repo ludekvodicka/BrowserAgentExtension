@@ -1,4 +1,4 @@
-import { hostName, isFileChunk, isRecord, isRequest } from "../../shared/protocol.ts";
+import { fileChunkChars, hostName, isFileChunk, isRecord, isRequest } from "../../shared/protocol.ts";
 import type { ProfileInfo, RelayRequest, RelayResponse, ToolFile } from "../../shared/protocol.ts";
 
 export type ConnectionStatus = { state: "disconnected" | "connecting" | "connected"; error: string };
@@ -88,8 +88,22 @@ export class NativeConnection {
         files.delete(message.id);
         const request: RelayRequest = { ...message, id: message.id, ...(message.op === "call" && attached ? { files: attached } : {}) };
         void this.dispatch(request).then(response => {
-          if (this.port === port)
-            port.postMessage(response);
+          if (this.port !== port)
+            return;
+          if (response.ok && response.file !== undefined) {
+            const { file, ...header } = response;
+            const data = file.data;
+            let index = 0;
+            let offset = 0;
+            // An empty file still sends one chunk so the host attaches `file` to the response.
+            do {
+              const end = Math.min(offset + fileChunkChars, data.length);
+              port.postMessage({ type: "responseChunk", id: response.id, index, data: data.slice(offset, end) });
+              index += 1;
+              offset = end;
+            } while (offset < data.length);
+            port.postMessage(header);
+          } else port.postMessage(response);
         }).catch(() => this.disconnect(port, "Request failed. Reload the extension."));
       } else this.disconnect(port, "Invalid host message. Update the extension and native host together.");
     });

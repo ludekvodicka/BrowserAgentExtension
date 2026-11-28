@@ -2,7 +2,7 @@ import { readdirSync } from "node:fs";
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { endpointDirectory, profileEndpoint } from "../shared/transport.ts";
-import { isResponse, maxMessageBytes, pipePrefix, protocolVersion } from "../shared/protocol.ts";
+import { isResponse, maxResponseBytes, pipePrefix, protocolVersion } from "../shared/protocol.ts";
 import type { PipeRequest, PipeResponse, ProfileInfo } from "../shared/protocol.ts";
 
 export type ConnectedProfile = { pipe: string; profile: ProfileInfo };
@@ -12,11 +12,12 @@ export function requestPipe(pipe: string, request: PipeRequest): Promise<PipeRes
   if (request.op === "describe")
     timeout = 3000;
   else if (request.op === "call")
-    timeout = request.files?.length ? 32000 : 15000;
+    timeout = 32000;
   else throw new Error("Unknown pipe operation.");
   return new Promise(resolve => {
     const socket = createConnection(pipe);
-    let bytes = Buffer.alloc(0);
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
     let settled = false;
     function finish(response: PipeResponse): void {
       if (settled)
@@ -32,15 +33,18 @@ export function requestPipe(pipe: string, request: PipeRequest): Promise<PipeRes
     socket.on("end", unavailable);
     socket.on("connect", () => socket.write(JSON.stringify(request) + "\n"));
     socket.on("data", chunk => {
-      bytes = Buffer.concat([bytes, chunk]);
-      if (bytes.length > maxMessageBytes) {
+      const newlineInChunk = chunk.indexOf(10);
+      totalBytes += chunk.length;
+      if (totalBytes > maxResponseBytes) {
         finish({ ok: false, code: "extension_error", message: "Profile response is too large. Update the extension and CLI." });
         return;
       }
-      const newline = bytes.indexOf(10);
-      if (newline < 0)
+      chunks.push(chunk);
+      if (newlineInChunk < 0)
         return;
       try {
+        const bytes = Buffer.concat(chunks, totalBytes);
+        const newline = bytes.indexOf(10);
         const response: unknown = JSON.parse(bytes.subarray(0, newline).toString("utf8"));
         if (!isResponse(response))
           throw new Error("Invalid response.");
