@@ -188,7 +188,7 @@ it("keeps one debugger session for a burst, detaches when idle, and waits until 
   const heights = [800, 760, 760];
   const api = { attach: vi.fn(async () => {}), detach: vi.fn(async () => {}),
     sendCommand: vi.fn(async (_target: unknown, method: string) => method === "Page.getLayoutMetrics" ? { cssLayoutViewport: { clientWidth: 1000, clientHeight: heights.shift() ?? 760 } } : { value: method }) };
-  const sessions = new DebuggerSessions(() => api as never, () => chrome.storage.session, { idleMs: 40, settleMs: 0, pollMs: 0 });
+  const sessions = new DebuggerSessions(() => api, () => chrome.storage.session, { idleMs: 40, settleMs: 0, pollMs: 0 });
   expect(sessions.state()).toEqual({ tabs: 0, idleUntil: null });
   expect(await sessions.run(7, async send => {
     expect(sessions.state()).toEqual({ tabs: 1, idleUntil: null });
@@ -208,7 +208,7 @@ it("keeps one debugger session for a burst, detaches when idle, and waits until 
 
 it("refuses when DevTools holds the tab, reattaches its own stale session, and reports a closed tab", async () => {
   const api = { attach: vi.fn(), detach: vi.fn(), sendCommand: vi.fn(async () => ({ cssLayoutViewport: { clientWidth: 1, clientHeight: 1 } })) };
-  const sessions = new DebuggerSessions(() => api as never, () => chrome.storage.session, { settleMs: 0, pollMs: 0 });
+  const sessions = new DebuggerSessions(() => api, () => chrome.storage.session, { settleMs: 0, pollMs: 0 });
   api.attach.mockRejectedValueOnce(new Error("Another debugger is already attached to the tab with id: 7.")).mockResolvedValueOnce(undefined);
   api.detach.mockRejectedValueOnce(new Error("Debugger is not attached to the tab with id: 7."));
   expect(await sessions.run(7, async () => "never")).toMatchObject({ ok: false, code: "tool_denied", message: expect.stringContaining("DevTools") });
@@ -235,7 +235,7 @@ it("respects Cancel on the debugging bar: the operation stops and the tab is ref
     sessions.detached({ tabId: 7 }, "canceled_by_user");
     throw new Error("Debugger is not attached.");
   }) };
-  const sessions = new DebuggerSessions(() => api as never, () => chrome.storage.session, { settleMs: 0, pollMs: 0 });
+  const sessions = new DebuggerSessions(() => api, () => chrome.storage.session, { settleMs: 0, pollMs: 0 });
   expect(await sessions.run(7, send => send("Input.dispatchMouseEvent"))).toMatchObject({ code: "tool_denied", message: expect.stringContaining("stopped the debugger") });
   await vi.waitFor(() => expect(session["debuggerStopped:7"]).toBeGreaterThanOrEqual(Date.parse("2026-11-27T10:00:00Z")));
   expect(await sessions.run(7, async () => "never")).toMatchObject({ code: "tool_denied", message: expect.stringContaining("10 minutes") });

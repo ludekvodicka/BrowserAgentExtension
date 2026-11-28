@@ -74,7 +74,7 @@ export async function runCli(argv: string[]): Promise<{ exitCode: number; output
         return { exitCode: 3, output: mismatch };
       const registered = registrationPresent();
       const targets = registrationTargets();
-      const location = targets.registryKey ?? targets.hostManifests!.join(" or ");
+      const location = targets.registryKey ?? targets.hostManifests.join(" or ");
       return { exitCode: 3, output: { ok: false, code: "no_profiles", registered, ...targets,
         message: `No connected profiles. ${location} is ${registered ? "present" : "missing; run browser-agent register"}. Open Brave or Chrome with the extension loaded.` } };
     }

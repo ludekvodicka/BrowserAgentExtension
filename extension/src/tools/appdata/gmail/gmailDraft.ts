@@ -43,9 +43,9 @@ export const gmailDraft: BrowserTool = {
         if ((fields[field] as string[] | undefined)?.length)
           query.set(field, (fields[field] as string[]).join(","));
       if (fields.subject)
-        query.set("su", fields.subject as string);
+        query.set("su", fields.subject);
       if (fields.body)
-        query.set("body", fields.body as string);
+        query.set("body", fields.body);
       const url = `https://mail.google.com/mail/u/${tab.info.user}/?${query.toString().replaceAll("+", "%20")}`;
       if (url.length > maxUrlLength)
         return { ok: false, code: "tool_args_invalid", message: `The draft is too long for Gmail's compose link (${url.length} of ${maxUrlLength} URL characters); shorten the body.` };
@@ -60,7 +60,7 @@ export const gmailDraft: BrowserTool = {
         attached = result.attached;
       }
       return { ok: true, value: { account: tab.info.account, to: fields.to ?? [], cc: fields.cc ?? [], bcc: fields.bcc ?? [], subject: fields.subject ?? "",
-        bodyLength: (fields.body as string | undefined)?.length ?? 0, attached } };
+        bodyLength: (fields.body)?.length ?? 0, attached } };
     } catch {
       return { ok: false, code: "extension_error", message: "Could not open the Gmail draft. Check the open Gmail tab and retry, or reload the extension." };
     }

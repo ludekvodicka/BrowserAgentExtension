@@ -75,9 +75,9 @@ function commandFrom(operation: "snapshot" | "read" | "act", args: Record<string
     if (args.includeRect !== undefined && typeof args.includeRect !== "boolean")
       return invalid("includeRect must be a boolean.");
     return { operation, origins: [], generation: "", limit: limit as number,
-      ...(args.role !== undefined ? { filterRole: args.role as string } : {}),
-      ...(args.query !== undefined ? { query: args.query as string } : {}),
-      ...(args.selector !== undefined ? { filterSelector: args.selector as string } : {}),
+      ...(args.role !== undefined ? { filterRole: args.role } : {}),
+      ...(args.query !== undefined ? { query: args.query } : {}),
+      ...(args.selector !== undefined ? { filterSelector: args.selector } : {}),
       ...(args.includeRect === true ? { includeRect: true } : {}) };
   }
   const allowed = ["tabId", "frameId", "ref", "selector", "role", "name",
@@ -94,17 +94,17 @@ function commandFrom(operation: "snapshot" | "read" | "act", args: Record<string
   if (operation === "read") {
     if (args.format !== undefined && args.format !== "text" && args.format !== "html")
       return invalid("Read format must be text or html.");
-    command.format = args.format as "text" | "html" | undefined;
+    command.format = args.format;
   } else if (operation === "act") {
     if (!locator && args.action !== "scroll")
       return invalid("This action needs a ref, selector, or role and name.");
     command.action = args.action as PageAction;
     if (args.newTab !== undefined && (args.action !== "click" || typeof args.newTab !== "boolean"))
       return invalid("newTab is a boolean option of the click action.");
-    command.newTab = args.newTab as boolean | undefined;
+    command.newTab = args.newTab;
     if (args.label !== undefined && (args.action !== "highlight" || typeof args.label !== "string" || args.label.length > 200))
       return invalid("label is an optional string of the highlight action, at most 200 characters.");
-    command.label = args.label as string | undefined;
+    command.label = args.label;
     switch (command.action) {
       case "fill": case "type":
         if (typeof args.text !== "string" || args.text.length > 100_000)
@@ -283,10 +283,10 @@ async function runWaitFor(args: unknown): Promise<ToolResult> {
       if ("ok" in current)
         return current;
       const command: PageCommand = { operation: "check", origins: await siteAccess.allowed(), generation: "", limit: 1,
-        ...(args.text !== undefined ? { waitText: args.text as string } : {}),
-        ...(args.role !== undefined ? { filterRole: args.role as string } : {}),
-        ...(args.query !== undefined ? { query: args.query as string } : {}),
-        ...(args.selector !== undefined ? { filterSelector: args.selector as string } : {}) };
+        ...(args.text !== undefined ? { waitText: args.text } : {}),
+        ...(args.role !== undefined ? { filterRole: args.role } : {}),
+        ...(args.query !== undefined ? { query: args.query } : {}),
+        ...(args.selector !== undefined ? { filterSelector: args.selector } : {}) };
       const results = await chrome.scripting.executeScript({ target, func: pageDocument, args: [command] });
       const badSelector = results.find(item => item.result && !item.result.ok && item.result.code === "tool_args_invalid");
       if (badSelector?.result && !badSelector.result.ok)

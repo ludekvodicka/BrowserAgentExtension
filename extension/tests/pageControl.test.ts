@@ -22,7 +22,7 @@ function page(html: string, url = "https://support.example/ticket") {
   win.HTMLElement.prototype.scrollIntoView = vi.fn();
   win.HTMLElement.prototype.scrollBy = vi.fn();
   win.scrollBy = vi.fn();
-  win.PointerEvent = win.MouseEvent as unknown as typeof win.PointerEvent;
+  win.PointerEvent = win.MouseEvent;
   win.document.execCommand = vi.fn((_command, _show, value) => {
     const selection = win.getSelection()!;
     const range = selection.getRangeAt(0);
@@ -210,7 +210,7 @@ it("gives the popup facts and the trusted switch line as plain text from the sit
 it("popup part shows only pending requests and Allow this site for an unapproved active tab", async () => {
   const access = new SiteAccess();
   const site = await access.request("https://support.example", "agent", false);
-  chrome.tabs.query = vi.fn(async () => [{ url: "https://other.example/page" } as chrome.tabs.Tab]) as unknown as typeof chrome.tabs.query;
+  chrome.tabs.query = vi.fn(async () => [{ url: "https://other.example/page" } as chrome.tabs.Tab]);
   const { document, dom } = page('<div id="panel"></div><p id="message"></p>');
   const runtime = { sendMessage: vi.fn(siteAccessMessage) } as unknown as Pick<typeof chrome.runtime, "sendMessage">;
   await mountSiteAccess(document, document.getElementById("panel")!, runtime, chrome.permissions, "waiting");

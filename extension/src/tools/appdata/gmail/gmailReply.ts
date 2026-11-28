@@ -25,12 +25,12 @@ export const gmailReply: BrowserTool = {
       const tab = await conversationTab(selection);
       if ("ok" in tab)
         return tab;
-      const from = (fields.from as string | undefined) ?? null;
-      const filled = await fillCompose(tab.tabId, fields.replyAll ? "replyAll" : "reply", (fields.body as string | undefined) || null, files, from, fields.replaceDraft === true);
+      const from = (fields.from) ?? null;
+      const filled = await fillCompose(tab.tabId, fields.replyAll ? "replyAll" : "reply", (fields.body) || null, files, from, fields.replaceDraft === true);
       if ("ok" in filled)
         return filled;
       return { ok: true, value: { account: tab.info.account, tabId: tab.tabId, threadId: tab.info.threadId, replyAll: fields.replyAll === true, ...from && { from },
-        ...fields.replaceDraft === true && { discarded: filled.discarded }, bodyLength: (fields.body as string | undefined)?.length ?? 0, attached: filled.attached } };
+        ...fields.replaceDraft === true && { discarded: filled.discarded }, bodyLength: (fields.body)?.length ?? 0, attached: filled.attached } };
     } catch {
       return { ok: false, code: "extension_error", message: "Could not prepare the Gmail reply. Check the open Gmail tab and retry, or reload the extension." };
     }

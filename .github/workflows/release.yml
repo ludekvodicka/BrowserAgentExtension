@@ -26,10 +26,11 @@ jobs:
             register: ./browser-agent-host install
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0; reads the pnpm version from package.json "packageManager"
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
-          cache: npm
+          cache: pnpm
 
       - name: Check the versions agree with each other and the tag
         id: version
@@ -43,16 +44,17 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - run: npm ci
-      - run: npm run typecheck
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run lint
+      - run: pnpm run typecheck
 
       # The popup tells a release user to run the binary next to it, not a checkout's CLI.
       - name: Build the extension and the host
-        run: npm run build
+        run: pnpm run build
         env:
           BROWSER_AGENT_REGISTRATION: ${{ matrix.register }}
 
-      - run: npm test
+      - run: pnpm test
 
       - name: Build a universal macOS host
         if: runner.os == 'macOS'

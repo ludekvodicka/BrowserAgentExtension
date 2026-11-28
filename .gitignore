@@ -14,12 +14,15 @@ coverage/
 # maintainer's agent skills, which name local paths. A public clone uses README.md and CONTRIBUTING.md.
 .aidocs/
 .private/
+.checkpoints/
+.worktrees/
 .claude/
 .claude-home/
 skills/
-/CLAUDE.md
-/AGENTS.md
+CLAUDE.md
+AGENTS.md
 .axapp.json
+**/.atomix-shared.json
 
 # Secrets never belong in either repository. Env files are excluded in .git/info/exclude instead,
 # so the maintainer's local rollback store still keeps them; the export gate blocks them as well.

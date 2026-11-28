@@ -117,7 +117,7 @@ function requestFrom(args: Record<string, unknown>): InputRequest | ToolFailure 
 }
 
 async function inject<T>(target: chrome.scripting.InjectionTarget, func: (...args: never[]) => T, args: unknown[]): Promise<Awaited<T> | undefined> {
-  const [result] = await chrome.scripting.executeScript({ target, func: func as () => T, args: args as [] });
+  const [result] = await chrome.scripting.executeScript({ target, func: func, args: args as [] });
   return result?.result as Awaited<T> | undefined;
 }
 
@@ -166,7 +166,7 @@ const hiddenNote = "The tab is hidden (a background tab, or a minimized or cover
 async function activate(tab: chrome.tabs.Tab): Promise<void> {
   if (tab.active)
     return;
-  await chrome.tabs.update(tab.id!, { active: true });
+  await chrome.tabs.update(tab.id, { active: true });
   await wait(300);
 }
 
@@ -345,7 +345,7 @@ function clipFrom(value: unknown): CaptureClip | ToolFailure | undefined {
   if (!isRecord(value) || Object.keys(value).some(key => !["x", "y", "width", "height"].includes(key)))
     return invalid("clip is {x, y, width, height} in CSS pixels of the visible page.");
   const { x, y, width, height } = value;
-  if ([x, y, width, height].some(item => typeof item !== "number" || !Number.isFinite(item) || (item as number) > 100_000)
+  if ([x, y, width, height].some(item => typeof item !== "number" || !Number.isFinite(item) || (item) > 100_000)
     || (x as number) < 0 || (y as number) < 0 || (width as number) < 1 || (height as number) < 1)
     return invalid("clip needs x >= 0, y >= 0, width >= 1 and height >= 1 in CSS pixels, at most 100000.");
   return { x: x as number, y: y as number, width: width as number, height: height as number };
@@ -373,7 +373,7 @@ async function runCapture(args: unknown): Promise<ToolResult> {
   try {
     return await debuggerSessions.run(tabId, async (send): Promise<ToolResult> => {
       const params: Record<string, unknown> = { format, captureBeyondViewport: false,
-        ...(format === "jpeg" ? { quality: (args.quality as number | undefined) ?? 60 } : {}),
+        ...(format === "jpeg" ? { quality: (args.quality) ?? 60 } : {}),
         ...(clip ? { clip: { ...clip, scale: 1 } } : {}) };
       const shot = await Promise.race([send("Page.captureScreenshot", params), wait(8000).then(() => null)]) as { data: string } | null;
       if (!shot)

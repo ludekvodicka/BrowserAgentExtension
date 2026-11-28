@@ -76,7 +76,9 @@ it("list omits an unresponsive pipe after three seconds and retains live unlabel
   expect(result.exitCode).toBe(0);
   expect(result.output).toEqual(expect.arrayContaining([live.profile]));
   expect(result.output).not.toEqual(expect.arrayContaining([silent.profile]));
-  expect(silent.calls).toEqual([{ op: "describe", protocolVersion }]);
+  // A real `list` elsewhere on the PC (an agent, another test run) also describes every pipe, so the count is not ours alone.
+  expect(silent.calls).toContainEqual({ op: "describe", protocolVersion });
+  expect(silent.calls.every(request => request.op === "describe")).toBe(true);
 });
 
 it("protocol skew is refused before a tool call", async () => {

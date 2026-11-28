@@ -324,7 +324,7 @@ export function pageDocument(command: PageCommand): PageDocumentResult {
       const previous = pointerContext.__browserAgentPointer;
       if (previous)
         document.removeEventListener("mousemove", previous.listener, true);
-      const pointer: Pointer = { nonce: command.nonce!, target: target!, hit: null, listener: event => {
+      const pointer: Pointer = { nonce: command.nonce!, target: target, hit: null, listener: event => {
         const origin = event.composedPath()[0];
         if (event.isTrusted)
           pointer.hit = origin instanceof Element ? origin : event.target as Element;
@@ -332,7 +332,7 @@ export function pageDocument(command: PageCommand): PageDocumentResult {
       pointerContext.__browserAgentPointer = pointer;
       document.addEventListener("mousemove", pointer.listener, true);
       setTimeout(() => document.removeEventListener("mousemove", pointer.listener, true), 10_000);
-      return { ok: true, status: "located", point, hidden: document.visibilityState === "hidden", url: location.href, target: describe(target!) };
+      return { ok: true, status: "located", point, hidden: document.visibilityState === "hidden", url: location.href, target: describe(target) };
     };
     // A point names no element: the element there is the target, and the page is not scrolled.
     if (command.at)
@@ -400,11 +400,11 @@ export function pageDocument(command: PageCommand): PageDocumentResult {
     const place = () => {
       if (!box.isConnected)
         return;
-      if (Date.now() > expires || !target!.isConnected) {
+      if (Date.now() > expires || !target.isConnected) {
         box.remove();
         return;
       }
-      const rect = target!.getBoundingClientRect();
+      const rect = target.getBoundingClientRect();
       Object.assign(box.style, { left: `${rect.left - 4}px`, top: `${rect.top - 4}px`, width: `${rect.width + 8}px`, height: `${rect.height + 8}px` });
       requestAnimationFrame(place);
     };
