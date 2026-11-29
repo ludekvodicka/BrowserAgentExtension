@@ -14,7 +14,7 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "bun check --no-script -p tsconfig.json",
     "lint": "oxlint --type-aware",
     "test": "vitest run",
     "check": "pnpm run lint && pnpm run typecheck && pnpm run build && pnpm test"
@@ -23,6 +23,7 @@
     "@types/chrome": "0.3.5",
     "@types/jsdom": "30.0.0",
     "@types/node": "24.19.2",
+    "bun": "1.4.5",
     "esbuild": "0.28.2",
     "jsdom": "30.1.3",
     "oxlint": "1.95.0",
