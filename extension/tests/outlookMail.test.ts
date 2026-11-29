@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import { runInThisContext } from "node:vm";
-import { transformSync } from "esbuild";
 import { JSDOM } from "jsdom";
 import { afterEach, expect, it, vi } from "vitest";
 import { outlookMail, outlookMailPath } from "../src/tools/appdata/outlook/outlookMail.ts";
@@ -103,7 +103,7 @@ it("hook remembers only the Outlook API authorization from fetch and XHR and kee
   const dom = new JSDOM("", { runScripts: "outside-only", url: "https://outlook.cloud.microsoft/mail/" });
   const pageFetch = vi.fn(() => Promise.resolve("page-response"));
   Object.assign(dom.window, { fetch: pageFetch, Headers });
-  const code = transformSync(readFileSync(new URL("../src/tools/appdata/outlook/outlookHook.ts", import.meta.url), "utf8"), { loader: "ts" }).code;
+  const code = stripTypeScriptTypes(readFileSync(new URL("../src/tools/appdata/outlook/outlookHook.ts", import.meta.url), "utf8"));
   dom.window.eval(code);
   dom.window.eval(code);
   const hook = (dom.window as unknown as Record<symbol, { authorization(): string | null }>)[Symbol.for("browserAgent.outlook")];

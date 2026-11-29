@@ -1,4 +1,3 @@
-import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
 import { mkdir, readdir, readFile, writeFile, copyFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -7,11 +6,23 @@ import sharp from "sharp";
 const root = new URL("../", import.meta.url);
 const output = new URL("dist/extension/", root);
 await mkdir(output, { recursive: true });
-await build({ entryPoints: Object.fromEntries([["background", "background"], ["popup", "popupMain"], ["options", "optionsMain"]].map(([name, source]) => [name, fileURLToPath(new URL(`extension/src/${source}.ts`, root))])),
-  outdir: fileURLToPath(output), bundle: true, format: "iife", target: "chrome120", legalComments: "none",
-  // A release download registers its own host binary; a checkout registers through the CLI.
-  define: { REGISTRATION_COMMAND: JSON.stringify(process.env.BROWSER_AGENT_REGISTRATION
-    || `node "${fileURLToPath(new URL("cli/browserAgent.ts", root))}" register`) } });
+/** @typedef {{ entrypoints: string[]; outdir: string; target?: string; format?: string; naming?: string; define?: Record<string, string> }} BunBuildOptions */
+/** @typedef {{ success: boolean; logs: unknown[] }} BunBuildResult */
+const bun = /** @type {{ Bun: { build(options: BunBuildOptions): Promise<BunBuildResult> } }} */ (
+  /** @type {unknown} */ (globalThis)
+).Bun;
+const bundle = async (/** @type {BunBuildOptions} */ options) => {
+  const result = await bun.build({ target: "browser", format: "iife", ...options });
+  if (!result.success)
+    throw new AggregateError(result.logs, "Bun.build failed");
+};
+// A release download registers its own host binary; a checkout registers through the CLI.
+const define = {
+  REGISTRATION_COMMAND: JSON.stringify(process.env.BROWSER_AGENT_REGISTRATION
+    || `node "${fileURLToPath(new URL("cli/browserAgent.ts", root))}" register`)
+};
+for (const [name, source] of [["background", "background"], ["popup", "popupMain"], ["options", "optionsMain"]])
+  await bundle({ entrypoints: [fileURLToPath(new URL(`extension/src/${source}.ts`, root))], outdir: fileURLToPath(output), naming: `${name}.js`, define });
 const manifest = /** @type {{ version: string; action: { default_popup: string } }} */ (
   JSON.parse(await readFile(new URL("extension/manifest.json", root), "utf8"))
 );
@@ -27,8 +38,7 @@ for (const size of [16, 32, 48, 128])
 const sources = fileURLToPath(new URL("extension/src/tools/", root));
 const hooks = (await readdir(sources, { recursive: true })).filter(file => /Hook\.ts$/.test(file));
 if (hooks.length)
-  await build({ entryPoints: hooks.map(file => `${sources}/${file}`), outdir: fileURLToPath(new URL("hooks/", output)), entryNames: "[name]",
-    bundle: true, format: "iife", target: "chrome120", legalComments: "none" });
+  await bundle({ entrypoints: hooks.map(file => `${sources}/${file}`), outdir: fileURLToPath(new URL("hooks/", output)), naming: "[name].[ext]" });
 execFileSync("cargo", ["build", "--release", "--quiet"], { cwd: fileURLToPath(new URL("host/", root)), stdio: "inherit" });
 console.log("Load unpacked: dist/extension");
 console.log("Native host: host/target/release; run node cli/browserAgent.ts register to install it");
