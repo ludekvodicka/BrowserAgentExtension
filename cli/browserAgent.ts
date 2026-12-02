@@ -1,4 +1,4 @@
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, extname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isRecord, maxFileBytes, protocolVersion } from "../shared/protocol.ts";
@@ -302,7 +302,8 @@ function failureLine(result: CliResult): string | undefined
   return `${String(code)}: ${String(message).replace(/\s*\n\s*/g, " ")}`;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+// Node resolves symlinks in import.meta.url (macOS /var is /private/var), but not in argv[1].
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href)
 {
   const result = await runCli(process.argv.slice(2));
   process.stdout.write(JSON.stringify(result.output) + "\n");
