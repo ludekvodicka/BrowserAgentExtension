@@ -14,7 +14,7 @@ const rules: Record<string, ArgRule> = {
 };
 
 // Shows a Gmail search in the tab the caller names and returns the conversations of its first result page, so a caller can read them
-// with appdata.gmail.thread or save their files with appdata.gmail.attachments by threadId, without opening each one.
+// with appdata.gmail.thread or save their files one by one with appdata.gmail.attachments by threadId, without opening each one.
 export const gmailSearch: BrowserTool = {
   id: "appdata.gmail.search",
   section: "appdata",

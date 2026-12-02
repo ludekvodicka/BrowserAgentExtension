@@ -3,7 +3,7 @@
 ## Decision
 
 The Gmail tools script Gmail's own page in the user's signed-in tabs: `search` and `thread` read,
-`attachments` saves files through the browser's downloads, `draft` and `reply` fill Gmail's own
+`attachments` returns one attachment's bytes into the CLI's `--out` file, `draft` and `reply` fill Gmail's own
 compose window. No tool presses Send, labels or deletes mail. Since 2026-12-02 a reply and a draft
 can live in a tab that the agent's own call opened, and the tools may discard a draft or reply only
 in that case.

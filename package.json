@@ -1,6 +1,6 @@
 {
   "name": "browser-agent",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "private": true,
   "description": "Browser extension and native host that give coding agents permissioned tools in your own browser profiles",
   "license": "MIT",
@@ -29,7 +29,7 @@
     "oxlint": "1.95.0",
     "oxlint-tsgolint": "7.0.2008",
     "sharp": "0.35.5",
-    "typescript": "6.0.3",
+    "typescript": "7.0.2",
     "vitest": "5.1.2"
   },
   "packageManager": "pnpm@12.8.1"

@@ -80,5 +80,6 @@ Reasons:
   native messaging, reassembled in the native host and decoded in the CLI. Larger files are refused
   with `result_too_large` to keep memory and transfer time bounded within the 30-second call
   deadline.
-- **No `appdata.gmail.attachments` change:** Gmail attachment saving still uses `chrome.downloads`
-  and is tracked separately.
+- **`appdata.gmail.attachments` reuses the page function:** it runs `pageDownloadPage` in the Gmail
+  tab with Gmail's attachment host as the one allowed redirect target, without a Page control
+  approval, because the Gmail tool's own host permission and switch cover it (agent-channel.md).

@@ -10,7 +10,6 @@
     "alarms",
     "scripting",
     "activeTab",
-    "downloads",
     "debugger"
   ],
   "optional_host_permissions": ["https://*.slack.com/*", "https://outlook.cloud.microsoft/*", "https://mail.google.com/*",

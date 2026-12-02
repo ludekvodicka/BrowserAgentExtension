@@ -24,7 +24,7 @@ the agent must leave the final Send or Submit to you.
 | Outlook | Save an attachment | One attachment of a message, written only into a file the agent names, without the browser's Save dialog |
 | Gmail | Search conversations | The conversations a Gmail search finds, shown in a Gmail tab the agent names: thread ID, subject, senders, date, read-only |
 | Gmail | Read the open conversation | The text of the Gmail conversation open in a tab, or of one conversation the search found, read-only |
-| Gmail | Save attachments | The attachments of that conversation, saved into the browser's download folder |
+| Gmail | Save an attachment | One attachment of that conversation, written only into a file the agent names, without the browser's Save dialog |
 | Gmail | Open a new draft | A compose window filled with To, Cc, Bcc, subject, plain text and attached files. You send it |
 | Gmail | Draft a reply | A reply to the open conversation, to everyone, or to the latest message from one sender in it, filled with text and attached files. You send it |
 | Browser | Open a web page | A page opened in a new tab of the profile, for you to look at |
@@ -302,7 +302,12 @@ registration serves all of them, and a reload keeps each profile's label and gra
 
 ## Use it from an agent
 
-The agent uses the `browser-agent` command line from a checkout of this repository:
+The agent uses the `browser-agent` command line of a checkout of this repository. `register` installs
+it as one bundled file, `browser-agent.mjs`, beside the native host (see
+[What `install` changes](#what-install-changes)); give your agents that path. The copy does not
+depend on the checkout, so a merge conflict in `package.json` or a half-done change in `cli/` cannot
+stop their calls. The examples use `node cli/browserAgent.ts` in the checkout, which takes the same
+commands:
 
 ```sh
 node cli/browserAgent.ts list
@@ -342,10 +347,12 @@ npm run build
 node cli/browserAgent.ts register
 ```
 
-`npm run build` bundles the extension into `dist/extension` and builds the host with
-`cargo build --release`. `register` runs `browser-agent-host install --extension dist/extension` on
-that build: the extension is not copied, and the install record names `dist/extension`. Then load
-`dist/extension` as in steps 3 and 4 above. Run `register` again after each host build. With the
+`npm run build` bundles the extension into `dist/extension` and the CLI into
+`dist/cli/browser-agent.mjs`, and builds the host with `cargo build --release`. `register` runs
+`browser-agent-host install --extension dist/extension` on that build: the extension is not copied,
+and the install record names `dist/extension`. Then it copies `dist/cli/browser-agent.mjs` beside the
+installed host. Then load `dist/extension` as in steps 3 and 4 above. Run `register` again after each
+build, so the agents' CLI and the host match the build. With the
 switch "Reload Browser Agent after a new build" on, `node cli/browserAgent.ts call <profile>
 browser.extension.reload --caller <name>` loads a new extension build without the extensions page.
 
@@ -357,7 +364,7 @@ The project has three parts that share one wire protocol (`shared/protocol.ts`):
 |---|---|---|
 | Extension | `extension/`, built into `dist/extension` | Holds the tools, the permission gate, the popup, the settings page and the request log of each profile |
 | Native host | `host/` (Rust) | Started by the browser once per profile; relays between the extension and a Windows named pipe or macOS Unix socket |
-| CLI | `cli/browserAgent.ts` | Lists connected profiles, calls a tool, registers the native host |
+| CLI | `cli/browserAgent.ts`, installed as `browser-agent.mjs` beside the host | Lists connected profiles, calls a tool, registers the native host |
 
 The browser starts the host when the extension connects, so nothing runs before the agent asks, and a
 closed profile simply has no pipe. Design and reasons:
@@ -382,7 +389,8 @@ rebuild never meets a binary a running browser holds.
 Beside the installed host, a release install also places the `extension` folder, and every install
 writes `browser-agent.json` with `{ "extension": "<folder>" }`: the folder the profiles load. Other
 local applications read it through the registered host manifest; Meeting Recorder shows it in its
-Settings.
+Settings. `register` from a checkout also places the bundled CLI `browser-agent.mjs` there, written
+under a temporary name and renamed, so a call that starts meanwhile runs the old or the new file.
 
 The macOS host serves `~/.browser-agent/run/browser-agent-<instanceId>.sock`, with mode 0600 in a
 directory with mode 0700; it closes and removes the socket on normal exit or SIGINT/SIGTERM. The

@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, readdir, readFile, writeFile, copyFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
+import { bundleCli } from "./bundleCli.mjs";
 
 const root = new URL("../", import.meta.url);
 const output = new URL("dist/extension/", root);
@@ -40,6 +41,7 @@ const sources = fileURLToPath(new URL("extension/src/tools/", root));
 const hooks = (await readdir(sources, { recursive: true })).filter(file => /Hook\.ts$/.test(file));
 if (hooks.length)
   await bundle({ entrypoints: hooks.map(file => `${sources}/${file}`), outdir: fileURLToPath(new URL("hooks/", output)), naming: "[name].[ext]" });
+await bundleCli(fileURLToPath(new URL("dist/cli/browser-agent.mjs", root)));
 execFileSync("cargo", ["build", "--release", "--quiet"], { cwd: fileURLToPath(new URL("host/", root)), stdio: "inherit" });
 console.log("Load unpacked: dist/extension");
-console.log("Native host: host/target/release; run node cli/browserAgent.ts register to install it");
+console.log("Native host: host/target/release, CLI: dist/cli; run node cli/browserAgent.ts register to install both");

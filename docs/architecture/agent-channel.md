@@ -37,6 +37,17 @@ Reasons:
   mismatch are refused before a tool runs. The CLI accepts tool arguments as a JSON object in `--args`,
   from a UTF-8 file in `--args-file` or from stdin with `--args -`, so text with line breaks and
   diacritics never passes through shell quoting. A leading byte order mark is ignored.
+- **Installed CLI:** `npm run build` bundles `cli/browserAgent.ts` and `shared/` into one file,
+  `dist/cli/browser-agent.mjs` (`scripts/bundleCli.mjs`), and `register` copies it as
+  `browser-agent.mjs` beside the installed host (Windows `%TOOLING_DATA_ROOT%\browser-agent\` or
+  `%LOCALAPPDATA%\BrowserAgent\`, macOS `~/.browser-agent/`). Agents call that copy, never the
+  checkout's `cli/browserAgent.ts`: Node reads the nearest `package.json` before it runs a `.ts` or
+  `.js` file, so an SVN conflict in the checkout's `package.json`, or a half-edited `cli/` or
+  `shared/` file, stopped every agent call on the PC. For a `.mjs` entry Node reads no `package.json`.
+  `register` writes the copy under a temporary name and renames it, so a call that starts meanwhile
+  runs the old or the new file. The bundle names the checkout it was built from, so `register` from
+  the installed copy installs that checkout's build. A CLI change reaches agents with the next
+  `register`, the same step that installs a new host.
 - **CLI output:** stdout is always one JSON line. On exit 2 (usage) and 3 (refusal) the CLI also
   writes one `<code>: <message>` line to stderr, because agents' scripts often discard stdout or read
   only the `--out` file, which a refusal never writes.
@@ -130,15 +141,20 @@ Reasons:
   from its print-view link.
 - **Gmail attachments:** `appdata.gmail.attachments` selects the tab and thread in the same way
   (`threadId`, `tabId`, else the last viewed), reports the tab as `tabId`, reads the same print view,
-  and passes each attachment's `view=att&disp=safe` URL to `chrome.downloads`, into
-  `browser-agent/gmail/<thread number>/` of the download folder. The browser's own download carries
-  the Gmail session and follows Gmail's redirect to its attachment host, so no file content passes
-  the 1 MiB native-messaging cap and no cookie leaves the browser. Only attachment ids the open
-  conversation lists are accepted; the parser lists an id once, because Gmail's print view can show one
-  attachment in two rows. The tool starts all downloads at once (one by one, 31 files took about
-  20 seconds), waits until 12 seconds after the call arrived, within the host's 15-second request
-  limit, and reports a download still running as `in_progress`. Saving files is a separate
-  switch from reading, and it needs the `downloads` permission.
+  and fetches one attachment's `view=att&disp=safe` URL inside the Gmail tab with `pageDownloadPage`
+  (isolated world, `credentials: "include"`), the same page function as `page.download`. Gmail
+  redirects that URL to `https://mail-attachment.googleusercontent.com`, which answers the Gmail page's
+  CORS read; these two origins are the only ones the fetch accepts, and a redirect anywhere else (a
+  sign-in page) writes nothing. The bytes return as a `ResponseFile` in `responseChunk` messages, so
+  the tool is `sensitive` and writes only into the CLI's `--out` file, up to 25 MiB. It replaced
+  `chrome.downloads` (ticket #8): Chromium asks for a Save dialog whenever the profile's "Ask where
+  to save each file" preference is on, Brave's default, and `saveAs: false` does not turn that off
+  (`NeedsConfirmation` in `download_target_determiner.cc` returns `PREFERENCE`); the agent then saw only
+  a `<guid>.tmp` file. Input is one attachment `id`; without it the conversation must list exactly one
+  attachment. Only ids the conversation lists are accepted; the parser lists an id once, because
+  Gmail's print view can show one attachment in two rows. The fetch gets what remains of 27 seconds
+  after the tab and thread steps, within the host's 30-second request limit. Saving files is a
+  separate switch from reading.
 - **Gmail search:** `appdata.gmail.search` takes a required `tabId` and a Gmail `query` (search
   syntax, one line), and shows that search in the named tab as the search box would, by setting
   `location.hash` to `#search/<query>` from an isolated script. It waits until the visible result
@@ -230,7 +246,7 @@ Reasons:
 | Outlook tools, hook and page request | `extension/src/tools/appdata/outlook/` ([outlook-tools.md](./outlook-tools.md)) |
 | Gmail tab selection, tab reading and print-view parsing | `extension/src/tools/appdata/gmail/gmailTabs.ts`, `gmailThread.ts`, `gmailTabPage.ts`, `gmailThreadPage.ts` |
 | Gmail search in a named tab | `extension/src/tools/appdata/gmail/gmailSearch.ts`, `gmailSearchPage.ts` |
-| Gmail attachment downloads | `extension/src/tools/appdata/gmail/gmailAttachments.ts` |
+| Gmail attachment fetch into `--out` | `extension/src/tools/appdata/gmail/gmailAttachments.ts`, `extension/src/tools/page/pageDownloadPage.ts` |
 | Gmail draft (compose link) | `extension/src/tools/appdata/gmail/gmailDraft.ts` |
 | Gmail reply, compose filling and attaching | `extension/src/tools/appdata/gmail/gmailReply.ts`, `gmailComposePage.ts`, `fillCompose` in `gmailTabs.ts` |
 | File chunks (host send/reassemble, extension join/send) | `host/src/host.rs`, `extension/src/connection.ts` |
@@ -247,6 +263,7 @@ Reasons:
 | Popup and settings page ([Settings page](settings-page.md)) | `extension/src/popup.ts`, `extension/src/options.ts`, `extension/popup.html`, `extension/options.html` |
 | Icon (rendered to PNG by the build) | `extension/icon.svg`, `scripts/build.mjs` |
 | CLI and registration | `cli/browserAgent.ts`, `cli/registration.ts` |
+| Installed CLI bundle | `scripts/bundleCli.mjs`, `installCli` in `cli/registration.ts` |
 | Profile discovery and JSON line client | `cli/pipeClient.ts` |
 - **Debug access:** `debug.requestAccess` takes a `reason` (1 to 500 characters) and stores one pending
   request with the caller, which expires after ten minutes. Only a new request opens the approval UI

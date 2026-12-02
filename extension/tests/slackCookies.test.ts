@@ -47,7 +47,7 @@ it("real registry is described, denied before reading cookies, then allowed with
     { id: "appdata.outlook.attachment", section: "appdata", group: "outlook", sensitive: true, enabled: false },
     { id: "appdata.gmail.search", section: "appdata", group: "gmail", sensitive: false, enabled: false },
     { id: "appdata.gmail.thread", section: "appdata", group: "gmail", sensitive: false, enabled: false },
-    { id: "appdata.gmail.attachments", section: "appdata", group: "gmail", sensitive: false, enabled: false },
+    { id: "appdata.gmail.attachments", section: "appdata", group: "gmail", sensitive: true, enabled: false },
     { id: "appdata.gmail.draft", section: "appdata", group: "gmail", sensitive: false, enabled: false },
     { id: "appdata.gmail.reply", section: "appdata", group: "gmail", sensitive: false, enabled: false },
     { id: "browser.tabs.open", section: "browser", group: "tabs", sensitive: false, enabled: false },
