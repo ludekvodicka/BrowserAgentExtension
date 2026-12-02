@@ -1,6 +1,7 @@
 import type { ConnectedProfile } from "./pipeClient.ts";
 
-export function resolveProfile(profiles: readonly ConnectedProfile[], selector: string) {
+export function resolveProfile(profiles: readonly ConnectedProfile[], selector: string)
+{
   const query = selector.toLowerCase();
   let matches = profiles.filter(({ profile }) => profile.label?.toLowerCase() === query);
   if (!matches.length && query.length >= 8)

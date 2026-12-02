@@ -24,7 +24,8 @@ const platform = (): Platform => /mac/i.test(navigator.platform) ? "mac" : "othe
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const actionFields: Record<InputAction, string[]> = { click: ["button", "clickCount", "at"], hover: ["at"], type: ["text"], fill: ["text"], press: ["key", "repeat"], scroll: ["x", "y"] };
 
-function fillPressStep(args: Record<string, unknown>, step: Extract<InputStep, { action: InputAction }>): InputStep | ToolFailure {
+function fillPressStep(args: Record<string, unknown>, step: Extract<InputStep, { action: InputAction }>): InputStep | ToolFailure
+{
   step.keys = typeof args.key === "string" ? keyEvents(args.key, platform()) ?? undefined : undefined;
   if (!step.keys)
     return invalid("press requires a key such as Enter, Escape, Tab, F2, Control+Shift+E or Alt+ArrowDown, each modifier once.");
@@ -34,8 +35,10 @@ function fillPressStep(args: Record<string, unknown>, step: Extract<InputStep, {
   return step;
 }
 
-function fillActionStep(action: InputAction, args: Record<string, unknown>, step: Extract<InputStep, { action: InputAction }>): InputStep | ToolFailure {
-  switch (action) {
+function fillActionStep(action: InputAction, args: Record<string, unknown>, step: Extract<InputStep, { action: InputAction }>): InputStep | ToolFailure
+{
+  switch (action)
+  {
     case "click":
       if (args.button !== undefined && !Object.hasOwn(mouseButtons, args.button as string))
         return invalid("button is left, right or middle.");
@@ -63,9 +66,11 @@ function fillActionStep(action: InputAction, args: Record<string, unknown>, step
   return step;
 }
 
-function stepFrom(args: Record<string, unknown>, inBatch: boolean): InputStep | ToolFailure {
+function stepFrom(args: Record<string, unknown>, inBatch: boolean): InputStep | ToolFailure
+{
   const action = args.action as InputAction | "wait";
-  if (inBatch && action === "wait") {
+  if (inBatch && action === "wait")
+  {
     if (Object.keys(args).some(key => key !== "action" && key !== "ms") || !integer(args.ms) || (args.ms as number) < 1 || (args.ms as number) > 10_000)
       return invalid("wait takes ms: an integer from 1 to 10000.");
     return { action: "wait", ms: args.ms as number };
@@ -93,17 +98,20 @@ function stepFrom(args: Record<string, unknown>, inBatch: boolean): InputStep | 
   return fillActionStep(action as InputAction, args, step);
 }
 
-function requestFrom(args: Record<string, unknown>): InputRequest | ToolFailure {
+function requestFrom(args: Record<string, unknown>): InputRequest | ToolFailure
+{
   if (args.activate !== undefined && typeof args.activate !== "boolean")
     return invalid("activate is a boolean: true brings the tab to the front of its window first.");
-  if (args.steps !== undefined) {
+  if (args.steps !== undefined)
+  {
     if (Object.keys(args).some(key => key !== "tabId" && key !== "activate" && key !== "steps"))
       return invalid("Use either steps or a single action, not both. Batch calls take tabId, steps and optional activate.");
     if (!Array.isArray(args.steps) || !args.steps.length || args.steps.length > 50)
       return invalid("steps must be a non-empty array of at most 50 step objects.");
     const parsed: InputStep[] = [];
     let totalWait = 0;
-    for (let index = 0; index < args.steps.length; index++) {
+    for (let index = 0; index < args.steps.length; index++)
+    {
       const raw: unknown = args.steps[index];
       if (!isRecord(raw))
         return invalid(`Step ${index + 1} must be an object.`);
@@ -124,13 +132,15 @@ function requestFrom(args: Record<string, unknown>): InputRequest | ToolFailure 
   return { activate: args.activate === true, steps: [step], batch: false };
 }
 
-async function inject<T>(target: chrome.scripting.InjectionTarget, func: (...args: never[]) => T, args: unknown[]): Promise<Awaited<T> | undefined> {
+async function inject<T>(target: chrome.scripting.InjectionTarget, func: (...args: never[]) => T, args: unknown[]): Promise<Awaited<T> | undefined>
+{
   const [result] = await chrome.scripting.executeScript({ target, func: func, args: args as [] });
-  return result?.result as Awaited<T> | undefined;
+  return result?.result;
 }
 
 // Adds the offsets of every frame between the element's frame and the top page.
-async function topPoint(tabId: number, documentId: string, point: FramePoint): Promise<FramePoint | ToolFailure> {
+async function topPoint(tabId: number, documentId: string, point: FramePoint): Promise<FramePoint | ToolFailure>
+{
   const nonce = crypto.randomUUID();
   const origins = await siteAccess.allowed();
   await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: frameOffset, args: [{ phase: "listen", nonce, origins }] });
@@ -142,17 +152,20 @@ async function topPoint(tabId: number, documentId: string, point: FramePoint): P
 }
 
 // Moves a point of the top page down through the frames to the document that shows it.
-async function pointFrame(tabId: number, at: FramePoint): Promise<{ located: FrameTarget; point: FramePoint; origins: string[] } | ToolFailure> {
+async function pointFrame(tabId: number, at: FramePoint): Promise<{ located: FrameTarget; point: FramePoint; origins: string[] } | ToolFailure>
+{
   const nonce = crypto.randomUUID();
   const origins = await siteAccess.allowed();
   await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: frameOffset, args: [{ phase: "listenDown", nonce, origins }] });
   const probe = await inject({ tabId, frameIds: [0] }, frameOffset, [{ phase: "probe", nonce, origins, point: at }]);
   if (!probe?.ok)
     return missing(`The top page could not take the point${probe ? `: ${probe.message}` : ""}.`);
-  for (let attempt = 0; attempt < 20; attempt++) {
+  for (let attempt = 0; attempt < 20; attempt++)
+  {
     const results = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: frameOffset, args: [{ phase: "where", nonce, origins }] });
     const leaf = results.find(result => result.result?.ok && result.result.point);
-    if (leaf) {
+    if (leaf)
+    {
       const point = (leaf.result as { point: FramePoint }).point;
       return { point, origins, located: { frameId: leaf.frameId, documentId: leaf.documentId,
         target: leaf.frameId === 0 ? { tabId, frameIds: [0] } : { tabId, documentIds: [leaf.documentId] } } };
@@ -163,7 +176,8 @@ async function pointFrame(tabId: number, at: FramePoint): Promise<{ located: Fra
 }
 
 // A cross-origin frame is its own debugger target: input sent to it skips the browser's routing by frame position.
-function frameSession(targets: ChildTarget[], url: string | undefined): string | undefined {
+function frameSession(targets: ChildTarget[], url: string | undefined): string | undefined
+{
   const matches = targets.filter(target => target.type === "iframe" && target.url === url);
   return matches.length === 1 ? matches[0].sessionId : undefined;
 }
@@ -171,7 +185,8 @@ function frameSession(targets: ChildTarget[], url: string | undefined): string |
 // A hidden tab runs no animation frames, so menus and editors that draw in them do not open or update.
 const hiddenNote = "The tab is hidden (a background tab, or a minimized or covered window): menus and editors that draw in animation frames may not open. Retry with activate:true, or ask the user to show the tab.";
 
-async function activate(tab: chrome.tabs.Tab): Promise<void> {
+async function activate(tab: chrome.tabs.Tab): Promise<void>
+{
   if (tab.active)
     return;
   await chrome.tabs.update(tab.id, { active: true });
@@ -180,7 +195,8 @@ async function activate(tab: chrome.tabs.Tab): Promise<void> {
 
 const documentChanged = missing("The document changed during the operation. Take a new page.snapshot before trying again.");
 
-async function typeKeySteps(send: Send, steps: ReturnType<typeof typingSteps>): Promise<void> {
+async function typeKeySteps(send: Send, steps: ReturnType<typeof typingSteps>): Promise<void>
+{
   for (const step of steps)
     if ("insert" in step)
       await send("Input.insertText", { text: step.insert });
@@ -189,8 +205,10 @@ async function typeKeySteps(send: Send, steps: ReturnType<typeof typingSteps>): 
 }
 
 async function performKeyboard(send: Send, located: FrameTarget | undefined, page: (extra: Partial<PageCommand>) => Promise<PageDocumentResult | undefined>,
-  value: Record<string, unknown>, input: Extract<InputStep, { action: InputAction }>): Promise<ToolResult> {
-  if (located) {
+  value: Record<string, unknown>, input: Extract<InputStep, { action: InputAction }>): Promise<ToolResult>
+  {
+  if (located)
+  {
     const focused = await page({ prepare: input.action === "fill" ? "select" : "focus" });
     if (!focused)
       return documentChanged;
@@ -199,25 +217,31 @@ async function performKeyboard(send: Send, located: FrameTarget | undefined, pag
     if (focused.hidden)
       Object.assign(value, { hidden: true, note: hiddenNote });
   }
-  if (input.action === "press") {
+  if (input.action === "press")
+  {
     for (let count = 0; count < input.repeat; count++)
       await typeKeySteps(send, [{ keys: input.keys! }]);
-  } else if (input.action === "fill") {
+  }
+  else if (input.action === "fill")
+  {
     const currentPlatform = platform();
     // Trusted select-all + backspace clears custom controls (Fluent UI, React) that ignore DOM selection alone.
     await typeKeySteps(send, [{ keys: keyEvents(currentPlatform === "mac" ? "Meta+a" : "Control+a", currentPlatform)! },
       { keys: keyEvents("Backspace", currentPlatform)! }]);
     if (input.text)
       await typeKeySteps(send, typingSteps(input.text, currentPlatform));
-  } else await typeKeySteps(send, typingSteps(input.text!, platform()));
+  }
+  else await typeKeySteps(send, typingSteps(input.text!, platform()));
   return { ok: true, value };
 }
 
 async function performPointer(send: Send, targets: () => ChildTarget[], tabId: number, located: FrameTarget | undefined,
   page: (extra: Partial<PageCommand>) => Promise<PageDocumentResult | undefined>, value: Record<string, unknown>,
-  input: Extract<InputStep, { action: InputAction }>): Promise<ToolResult> {
+  input: Extract<InputStep, { action: InputAction }>): Promise<ToolResult>
+  {
   const viewport = (await send("Page.getLayoutMetrics") as Metrics).cssLayoutViewport;
-  if (input.action === "scroll" && !located) {
+  if (input.action === "scroll" && !located)
+  {
     await send("Input.dispatchMouseEvent", { pointerType: "mouse", type: "mouseWheel", x: viewport.clientWidth / 2, y: viewport.clientHeight / 2, deltaX: input.x, deltaY: input.y });
     return { ok: true, value };
   }
@@ -233,7 +257,8 @@ async function performPointer(send: Send, targets: () => ChildTarget[], tabId: n
   const sessionId = located!.frameId !== 0 ? frameSession(targets(), spot.url) : undefined;
   const mouse = (params: Record<string, unknown>) => send("Input.dispatchMouseEvent", { pointerType: "mouse", ...params }, sessionId);
   let top: FramePoint | undefined = input.at ?? (located!.frameId === 0 ? local : undefined);
-  if (!top) {
+  if (!top)
+  {
     const lifted = await topPoint(tabId, located!.documentId!, local);
     if (!("ok" in lifted))
       top = lifted;
@@ -251,7 +276,8 @@ async function performPointer(send: Send, targets: () => ChildTarget[], tabId: n
   await mouse({ type: "mouseMoved", x: point.x + 1, y: point.y, button: "none", buttons: 0 });
   await mouse({ type: "mouseMoved", x: point.x, y: point.y, button: "none", buttons: 0 });
   let hit: PageDocumentResult | undefined;
-  for (let attempt = 0; attempt < 3 && !hit?.ok; attempt++) {
+  for (let attempt = 0; attempt < 3 && !hit?.ok; attempt++)
+  {
     if (attempt)
       await wait(50);
     hit = await page({ operation: "verify", nonce });
@@ -261,20 +287,25 @@ async function performPointer(send: Send, targets: () => ChildTarget[], tabId: n
   if (!hit.ok)
     return hit;
   const at = { ...value, route: sessionId ? "frame" : "page", target: spot.target, ...(top ? { point: { x: Math.round(top.x), y: Math.round(top.y) } } : {}) };
-  if (input.action === "click") {
-    for (let count = 1; count <= input.clickCount; count++) {
+  if (input.action === "click")
+  {
+    for (let count = 1; count <= input.clickCount; count++)
+    {
       await mouse({ type: "mousePressed", x: point.x, y: point.y, button: input.button, buttons: mouseButtons[input.button], clickCount: count });
       await mouse({ type: "mouseReleased", x: point.x, y: point.y, button: input.button, buttons: 0, clickCount: count });
     }
-  } else if (input.action === "scroll")
+  }
+  else if (input.action === "scroll")
     await mouse({ type: "mouseWheel", x: point.x, y: point.y, deltaX: input.x, deltaY: input.y });
   else if (input.action !== "hover")
     throw new Error("Unknown pointer action.");
   return { ok: true, value: at };
 }
 
-async function perform(send: Send, targets: () => ChildTarget[], tabId: number, located: FrameTarget | undefined, command: PageCommand, input: Extract<InputStep, { action: InputAction }>): Promise<ToolResult> {
-  if (input.at) {
+async function perform(send: Send, targets: () => ChildTarget[], tabId: number, located: FrameTarget | undefined, command: PageCommand, input: Extract<InputStep, { action: InputAction }>): Promise<ToolResult>
+{
+  if (input.at)
+  {
     const found = await pointFrame(tabId, input.at);
     if ("ok" in found)
       return found;
@@ -289,7 +320,8 @@ async function perform(send: Send, targets: () => ChildTarget[], tabId: number, 
   return performPointer(send, targets, tabId, located, page, value, input);
 }
 
-async function runInput(args: unknown): Promise<ToolResult> {
+async function runInput(args: unknown): Promise<ToolResult>
+{
   if (!isRecord(args))
     return invalid("Use an argument object.");
   const request = requestFrom(args);
@@ -303,14 +335,17 @@ async function runInput(args: unknown): Promise<ToolResult> {
   if (busy.has(tabId))
     return missing("Another page operation is running in this tab. Wait for its result before retrying.");
   busy.add(tabId);
-  try {
+  try
+  {
     if (request.activate)
       await activate(tab);
-    if (!request.batch) {
+    if (!request.batch)
+    {
       const step = request.steps[0] as Extract<InputStep, { action: InputAction }>;
       const command: PageCommand = { operation: "locate", origins: [], generation: "", limit: 1, locator: step.locator };
       let located: FrameTarget | undefined;
-      if (step.locator) {
+      if (step.locator)
+      {
         const found = await frameTarget(tab, origin, args, command);
         if ("ok" in found)
           return found;
@@ -318,19 +353,23 @@ async function runInput(args: unknown): Promise<ToolResult> {
       }
       return await debuggerSessions.run(tabId, (send, targets) => perform(send, targets, tabId, located, command, step));
     }
-    return await debuggerSessions.run(tabId, async (send, targets): Promise<ToolResult> => {
+    return await debuggerSessions.run(tabId, async (send, targets): Promise<ToolResult> =>
+    {
       const results: Record<string, unknown>[] = [];
       let anyHidden = false;
-      for (let index = 0; index < request.steps.length; index++) {
+      for (let index = 0; index < request.steps.length; index++)
+      {
         const step = request.steps[index];
-        if (step.action === "wait") {
+        if (step.action === "wait")
+        {
           await wait(step.ms);
           results.push({ action: "wait", ms: step.ms });
           continue;
         }
         const command: PageCommand = { operation: "locate", origins: [], generation: "", limit: 1, locator: step.locator ? { ...step.locator } : undefined };
         let located: FrameTarget | undefined;
-        if (step.locator) {
+        if (step.locator)
+        {
           const found = await frameTarget(tab, origin, { frameId: step.frameId }, command);
           if ("ok" in found)
             return { ok: false, code: found.code, message: `Step ${index + 1}/${request.steps.length} (${step.action}) failed: ${found.message}` };
@@ -351,14 +390,19 @@ async function runInput(args: unknown): Promise<ToolResult> {
       return { ok: true, value: { status: "acted", trusted: true, tabId, action: "steps", count: request.steps.length, results,
         ...(anyHidden ? { hidden: true, note: hiddenNote } : {}) } };
     });
-  } catch {
+  }
+  catch
+  {
     return missing("The page or its permission changed, or scripting is unavailable. Inspect the page before retrying an action.");
-  } finally {
+  }
+  finally
+  {
     busy.delete(tabId);
   }
 }
 
-function clipFrom(value: unknown): CaptureClip | ToolFailure | undefined {
+function clipFrom(value: unknown): CaptureClip | ToolFailure | undefined
+{
   if (value === undefined)
     return undefined;
   if (!isRecord(value) || Object.keys(value).some(key => !["x", "y", "width", "height"].includes(key)))
@@ -370,7 +414,8 @@ function clipFrom(value: unknown): CaptureClip | ToolFailure | undefined {
   return { x: x as number, y: y as number, width: width as number, height: height as number };
 }
 
-async function runCapture(args: unknown): Promise<ToolResult> {
+async function runCapture(args: unknown): Promise<ToolResult>
+{
   if (!isRecord(args) || Object.keys(args).some(key => !["tabId", "quality", "format", "clip"].includes(key)))
     return invalid("page.capture takes tabId and optional format (jpeg or png), quality (1 to 100, jpeg only) and clip ({x, y, width, height}). Use CLI --out <file>.");
   const format = (args.format ?? "jpeg") as string;
@@ -389,8 +434,10 @@ async function runCapture(args: unknown): Promise<ToolResult> {
   if (busy.has(tabId))
     return missing("Another page operation is running in this tab. Wait for its result before retrying.");
   busy.add(tabId);
-  try {
-    return await debuggerSessions.run(tabId, async (send): Promise<ToolResult> => {
+  try
+  {
+    return await debuggerSessions.run(tabId, async (send): Promise<ToolResult> =>
+    {
       const params: Record<string, unknown> = { format, captureBeyondViewport: false,
         ...(format === "jpeg" ? { quality: (args.quality) ?? 60 } : {}),
         ...(clip ? { clip: { ...clip, scale: 1 } } : {}) };
@@ -413,9 +460,13 @@ async function runCapture(args: unknown): Promise<ToolResult> {
       return { ok: true, value: { status: "captured", tabId, mimeType, dataUrl, ...(viewport ? { viewport } : {}),
         ...(clip ? { clip } : {}), ...(size ? { image: size } : {}), ...(scale ? { scale } : {}) } };
     });
-  } catch {
+  }
+  catch
+  {
     return missing("The page or its permission changed. Inspect the page before retrying.");
-  } finally {
+  }
+  finally
+  {
     busy.delete(tabId);
   }
 }

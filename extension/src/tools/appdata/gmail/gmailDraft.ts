@@ -9,7 +9,8 @@ const maxUrlLength = 8_000;
 const isRecipients = (value: unknown) => value === undefined || Array.isArray(value) && value.length <= 50
   && value.every(address => typeof address === "string" && addressPattern.test(address));
 
-const loaded = async (tabId: number) => {
+const loaded = async (tabId: number) =>
+{
   for (const end = Date.now() + 8000; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 200)))
     if ((await chrome.tabs.get(tabId)).status === "complete")
       return true;
@@ -26,14 +27,16 @@ export const gmailDraft: BrowserTool = {
   hosts: ["https://mail.google.com/*"],
   sensitive: false,
   acceptsFiles: true,
-  async run(args = {}, files = []) {
+  async run(args = {}, files = [])
+  {
     const account = accountArgs(args);
     const fields = args as Record<string, unknown>;
     if (account === null || Object.keys(fields).some(key => !allowedKeys.has(key)) || !recipientFields.every(field => isRecipients(fields[field]))
       || !(fields.subject === undefined || typeof fields.subject === "string" && fields.subject.length <= 500 && !/[\r\n]/.test(fields.subject))
       || !(fields.body === undefined || typeof fields.body === "string"))
       return { ok: false, code: "tool_args_invalid", message: "Use --args with optional account, to, cc, bcc (arrays of addresses), subject (one line) and body (plain text)." };
-    try {
+    try
+    {
       const tabs = await accountTabs(account);
       if ("ok" in tabs)
         return tabs;
@@ -51,7 +54,8 @@ export const gmailDraft: BrowserTool = {
         return { ok: false, code: "tool_args_invalid", message: `The draft is too long for Gmail's compose link (${url.length} of ${maxUrlLength} URL characters); shorten the body.` };
       const compose = await chrome.tabs.create({ windowId: tab.windowId, index: tab.index + 1, url, active: true });
       let attached: { name: string; shown: boolean }[] = [];
-      if (files.length) {
+      if (files.length)
+      {
         if (compose.id === undefined || !await loaded(compose.id))
           return { ok: false, code: "extension_error", message: "The draft tab did not finish loading; attach the files by hand." };
         const result = await fillCompose(compose.id, null, null, files);
@@ -61,7 +65,9 @@ export const gmailDraft: BrowserTool = {
       }
       return { ok: true, value: { account: tab.info.account, to: fields.to ?? [], cc: fields.cc ?? [], bcc: fields.bcc ?? [], subject: fields.subject ?? "",
         bodyLength: (fields.body)?.length ?? 0, attached } };
-    } catch {
+    }
+    catch
+    {
       return { ok: false, code: "extension_error", message: "Could not open the Gmail draft. Check the open Gmail tab and retry, or reload the extension." };
     }
   },

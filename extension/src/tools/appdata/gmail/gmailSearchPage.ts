@@ -3,13 +3,18 @@ export type GmailSearchPageResult = { kind: "results"; range: string | null; tru
 
 // Runs isolated in a Gmail tab: shows the search there as the search box would (#search/<query>), waits until the visible result list
 // is replaced and holds still, and reads its rows. Gmail keeps earlier lists in the page hidden; only visible rows count.
-export async function gmailSearchPage(query: string, limit: number): Promise<GmailSearchPageResult> {
+export async function gmailSearchPage(query: string, limit: number): Promise<GmailSearchPageResult>
+{
   const text = (element: Element | null | undefined) => (element?.textContent ?? "").replace(/\s+/g, " ").trim();
   const visible = (selector: string) => [...document.querySelectorAll(`div[role="main"] ${selector}`)].filter(element => element.checkVisibility());
   const rows = () => visible("tr.zA") as HTMLTableRowElement[];
   const threadSpan = (row: Element) => row.querySelector(".bog span[data-thread-id]") ?? row.querySelector("span[data-thread-id]");
   const signature = (shown: Element[]) => shown.map(row => threadSpan(row)?.getAttribute("data-thread-id") ?? "").join(",");
-  const decoded = (hash: string) => { try { return decodeURIComponent(hash.replace(/\+/g, " ")); } catch { return hash; } };
+  const decoded = (hash: string) =>
+  {
+    try { return decodeURIComponent(hash.replace(/\+/g, " ")); }
+    catch { return hash; }
+  };
   const target = `#search/${encodeURIComponent(query)}`;
   const before = rows();
   const navigated = decoded(location.hash) !== decoded(target);
@@ -17,17 +22,21 @@ export async function gmailSearchPage(query: string, limit: number): Promise<Gma
     location.hash = target;
   const deadline = Date.now() + 10_000;
   let last: string | null = null;
-  for (;;) {
+  for (;;)
+  {
     await new Promise(resolve => setTimeout(resolve, 250));
     const shown = rows();
     // An empty result shows Gmail's "no messages match" cell instead of rows; no rows and no such cell means still loading.
     const ready = shown.length > 0 || visible("td.TC").length > 0;
     const replaced = !navigated || shown.length !== before.length || shown.some((row, index) => row !== before[index]);
     const current = ready && replaced ? `${shown.length}:${signature(shown)}` : null;
-    if (current !== null && current === last) {
-      const threads = shown.map(row => {
+    if (current !== null && current === last)
+    {
+      const threads = shown.map(row =>
+      {
         const span = threadSpan(row);
-        const senders = [...row.querySelectorAll(".yW span[email]")].map(sender => {
+        const senders = [...row.querySelectorAll(".yW span[email]")].map(sender =>
+        {
           const email = sender.getAttribute("email") ?? "";
           const name = sender.getAttribute("name") ?? "";
           return name && name !== email ? `${name} <${email}>` : email;

@@ -4,15 +4,18 @@ import { fileChunkChars, protocolVersion } from "../../shared/protocol.ts";
 import type { ProfileInfo, RelayResponse } from "../../shared/protocol.ts";
 
 afterEach(() => vi.useRealTimers());
-function event() {
+function event()
+{
   const listeners: ((value?: any) => void)[] = [];
   return { addListener: (listener: (value?: any) => void) => listeners.push(listener), emit: (value?: unknown) => listeners.forEach(listener => listener(value)) };
 }
-function setup() {
+function setup()
+{
   vi.useFakeTimers();
   const ports: ReturnType<typeof makePort>[] = [];
   const makePort = () => ({ onMessage: event(), onDisconnect: event(), postMessage: vi.fn<(message: unknown) => void>(), disconnect: vi.fn() });
-  const runtime = { lastError: undefined as chrome.runtime.LastError | undefined, connectNative: vi.fn(() => {
+  const runtime = { lastError: undefined as chrome.runtime.LastError | undefined, connectNative: vi.fn(() =>
+  {
     const port = makePort();
     ports.push(port);
     return port as unknown as chrome.runtime.Port;
@@ -24,7 +27,8 @@ function setup() {
   return { connection, runtime, alarms, ports, profile, dispatch };
 }
 
-it("connects once, sends hello, waits for ready and reconnects on an alarm", async () => {
+it("connects once, sends hello, waits for ready and reconnects on an alarm", async () =>
+{
   const s = setup();
   s.connection.start();
   await Promise.resolve();
@@ -50,7 +54,8 @@ it("connects once, sends hello, waits for ready and reconnects on an alarm", asy
   expect(s.ports[1].postMessage).toHaveBeenLastCalledWith({ id: "request", ok: true, profile: s.profile });
 });
 
-it("joins a call's file chunks and passes them with the call; chunks out of order close the port", async () => {
+it("joins a call's file chunks and passes them with the call; chunks out of order close the port", async () =>
+{
   const s = setup();
   s.connection.start();
   await Promise.resolve();
@@ -67,7 +72,8 @@ it("joins a call's file chunks and passes them with the call; chunks out of orde
   expect(s.ports[0].disconnect).toHaveBeenCalledTimes(1);
 });
 
-it("handshake timeout and refusal close the old port, allowing a fresh connection", async () => {
+it("handshake timeout and refusal close the old port, allowing a fresh connection", async () =>
+{
   const s = setup();
   s.connection.start();
   await Promise.resolve();
@@ -79,7 +85,8 @@ it("handshake timeout and refusal close the old port, allowing a fresh connectio
   expect(s.connection.getStatus()).toEqual({ state: "disconnected", error: "Update both components." });
 });
 
-it("sends a response file in ordered responseChunks under the native cap, followed by the header response", async () => {
+it("sends a response file in ordered responseChunks under the native cap, followed by the header response", async () =>
+{
   const s = setup();
   const big = "QUJD".repeat((fileChunkChars + 4000) / 4);
   s.dispatch.mockResolvedValueOnce({ id: "big", ok: true, profile: s.profile, value: { bytes: 603_000 }, file: { data: big } });

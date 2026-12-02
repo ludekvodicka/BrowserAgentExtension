@@ -12,7 +12,8 @@ export const gmailReply: BrowserTool = {
   hosts: ["https://mail.google.com/*"],
   sensitive: false,
   acceptsFiles: true,
-  async run(args = {}, files = []) {
+  async run(args = {}, files = [])
+  {
     const selection = conversationArgs(args);
     const fields = args as Record<string, unknown>;
     if (selection === null || Object.keys(fields).some(key => !allowedKeys.has(key))
@@ -21,7 +22,8 @@ export const gmailReply: BrowserTool = {
       || !(fields.from === undefined || typeof fields.from === "string" && addressPattern.test(fields.from) && fields.replyAll !== true)
       || !(fields.replaceDraft === undefined || typeof fields.replaceDraft === "boolean" && (!fields.replaceDraft || fields.from !== undefined)))
       return { ok: false, code: "tool_args_invalid", message: "Use --args with optional account, tabId (a Gmail tab from page.tabs), body (plain text), and either replyAll (true for reply to all) or from (the sender address of the message to reply to), with replaceDraft (true to discard the open drafts to that sender first) only beside from; attach files with --file." };
-    try {
+    try
+    {
       const tab = await conversationTab(selection);
       if ("ok" in tab)
         return tab;
@@ -31,7 +33,9 @@ export const gmailReply: BrowserTool = {
         return filled;
       return { ok: true, value: { account: tab.info.account, tabId: tab.tabId, threadId: tab.info.threadId, replyAll: fields.replyAll === true, ...from && { from },
         ...fields.replaceDraft === true && { discarded: filled.discarded }, bodyLength: (fields.body)?.length ?? 0, attached: filled.attached } };
-    } catch {
+    }
+    catch
+    {
       return { ok: false, code: "extension_error", message: "Could not prepare the Gmail reply. Check the open Gmail tab and retry, or reload the extension." };
     }
   },

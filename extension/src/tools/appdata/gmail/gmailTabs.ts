@@ -18,7 +18,8 @@ const threadIdPattern = /^thread-(f:|a:r-?)\d{1,30}$/;
 
 export const isTabId = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
-export const accountArgs = (args: unknown): string | undefined | null => {
+export const accountArgs = (args: unknown): string | undefined | null =>
+{
   if (typeof args !== "object" || args === null || Array.isArray(args))
     return null;
   const account = (args as Record<string, unknown>).account;
@@ -27,7 +28,8 @@ export const accountArgs = (args: unknown): string | undefined | null => {
 
 // The account, tab and thread of the conversation tools; null when one is malformed, or a threadId has neither account nor tabId to
 // name its account.
-export const conversationArgs = (args: unknown): ConversationArgs | null => {
+export const conversationArgs = (args: unknown): ConversationArgs | null =>
+{
   const account = accountArgs(args);
   if (account === null)
     return null;
@@ -39,16 +41,19 @@ export const conversationArgs = (args: unknown): ConversationArgs | null => {
   return { account, tabId, threadId };
 };
 
-async function signedInInfo(tabId: number): Promise<SignedInInfo | null> {
+async function signedInInfo(tabId: number): Promise<SignedInInfo | null>
+{
   const [injection] = await chrome.scripting.executeScript({ target: { tabId }, world: "MAIN", func: gmailTabPage }).catch(() => []);
   const info = injection?.result;
   return info?.account && info.ik && info.user ? { ...info, account: info.account, ik: info.ik, user: info.user } : null;
 }
 
 // The signed-in Gmail tabs of the given account when one is named, the one the user viewed last first.
-export async function accountTabs(account: string | undefined): Promise<GmailAccountTab[] | ToolResult> {
+export async function accountTabs(account: string | undefined): Promise<GmailAccountTab[] | ToolResult>
+{
   const tabs = await chrome.tabs.query({ url: "https://mail.google.com/mail/*", discarded: false });
-  const read = await Promise.all(tabs.map(async ({ id, windowId, index, lastAccessed }) => {
+  const read = await Promise.all(tabs.map(async ({ id, windowId, index, lastAccessed }) =>
+  {
     if (id === undefined)
       return null;
     const info = await signedInInfo(id);
@@ -65,7 +70,8 @@ export async function accountTabs(account: string | undefined): Promise<GmailAcc
 // With threadId: that conversation, read through the session of the named tab or of the account's last viewed tab; no tab needs to
 // show it. Otherwise the named tab when tabId is given (account then only checks it), else the Gmail tab whose open conversation
 // the user looked at last, of the given account when one is named. An agent's navigation inside a tab does not change lastAccessed.
-export async function conversationTab({ account, tabId, threadId }: ConversationArgs): Promise<GmailTab | ToolResult> {
+export async function conversationTab({ account, tabId, threadId }: ConversationArgs): Promise<GmailTab | ToolResult>
+{
   if (threadId === undefined)
     return tabId === undefined ? lastConversationTab(account) : namedConversationTab(tabId, account);
   const tab = tabId === undefined ? await accountTabs(account).then(tabs => "ok" in tabs ? tabs : tabs[0]) : await namedTab(tabId, account);
@@ -73,7 +79,8 @@ export async function conversationTab({ account, tabId, threadId }: Conversation
 }
 
 // The signed-in Gmail tab named by tabId, of the given account when one is named.
-export async function namedTab(tabId: number, account: string | undefined): Promise<{ tabId: number; info: SignedInInfo } | ToolResult> {
+export async function namedTab(tabId: number, account: string | undefined): Promise<{ tabId: number; info: SignedInInfo } | ToolResult>
+{
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab?.url?.startsWith("https://mail.google.com/mail/") || tab.discarded)
     return { ok: false, code: "tab_missing", message: `Tab ${tabId} is not an open Gmail tab (mail.google.com/mail/) in this browser profile; take the tabId from page.tabs.` };
@@ -85,7 +92,8 @@ export async function namedTab(tabId: number, account: string | undefined): Prom
   return { tabId, info };
 }
 
-async function namedConversationTab(tabId: number, account: string | undefined): Promise<GmailTab | ToolResult> {
+async function namedConversationTab(tabId: number, account: string | undefined): Promise<GmailTab | ToolResult>
+{
   const named = await namedTab(tabId, account);
   if ("ok" in named)
     return named;
@@ -95,7 +103,8 @@ async function namedConversationTab(tabId: number, account: string | undefined):
   return { tabId, info: { ...info, threadId: info.threadId } };
 }
 
-async function lastConversationTab(account: string | undefined): Promise<GmailTab | ToolResult> {
+async function lastConversationTab(account: string | undefined): Promise<GmailTab | ToolResult>
+{
   const tabs = await accountTabs(account);
   if ("ok" in tabs)
     return tabs;
@@ -108,10 +117,12 @@ async function lastConversationTab(account: string | undefined): Promise<GmailTa
 // Opens a reply (or takes the tab's only compose window), types the body and attaches the files; returns the attach outcome
 // and how many earlier drafts it discarded.
 export async function fillCompose(tabId: number, reply: "reply" | "replyAll" | null, body: string | null, files: ToolFile[], from: string | null = null,
-  replaceDraft = false): Promise<{ attached: { name: string; shown: boolean }[]; discarded: number } | ToolResult> {
+  replaceDraft = false): Promise<{ attached: { name: string; shown: boolean }[]; discarded: number } | ToolResult>
+  {
   const [injection] = await chrome.scripting.executeScript({ target: { tabId }, func: gmailComposePage, args: [reply, body, files, from, replaceDraft] });
   const result = injection?.result;
-  switch (result?.kind) {
+  switch (result?.kind)
+  {
     case "filled":
       return { attached: result.attached, discarded: result.discarded };
     case "no_reply_link":
@@ -133,11 +144,13 @@ export async function fillCompose(tabId: number, reply: "reply" | "replyAll" | n
   }
 }
 
-export async function readThread(tab: GmailTab): Promise<GmailThread | ToolResult> {
+export async function readThread(tab: GmailTab): Promise<GmailThread | ToolResult>
+{
   const { account, user, ik, threadId } = tab.info;
   const [injection] = await chrome.scripting.executeScript({ target: { tabId: tab.tabId }, func: gmailThreadPage, args: [user, ik, threadId] });
   const result = injection?.result;
-  switch (result?.kind) {
+  switch (result?.kind)
+  {
     case "thread":
       return result.messages.length ? { account, tabId: tab.tabId, threadId, subject: result.subject, messages: result.messages }
         : { ok: false, code: "tool_args_invalid", message: `Gmail of ${account} shows no message in conversation ${threadId}. A threadId belongs to one account; check both.` };

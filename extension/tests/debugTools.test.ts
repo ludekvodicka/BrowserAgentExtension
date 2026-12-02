@@ -13,7 +13,8 @@ let data: Record<string, unknown>;
 let badge: string;
 let storageSet: ReturnType<typeof vi.fn>;
 const tabs = [{ id: 7, url: "https://meet.google.com/abc-defg-hij", title: "Meet" }];
-beforeEach(() => {
+beforeEach(() =>
+{
   data = { instanceId: "00000000-0000-4000-8000-000000000000", agentAccess: true, enabledTools: debugTools.map(tool => tool.id) };
   badge = "";
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -33,16 +34,19 @@ afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 const request = (reason = "Find why the Meet tab is missing", retry?: boolean) =>
   debugRequestAccess.run(retry === undefined ? { reason } : { reason, retry }, [], { caller: "claude" });
-async function approve(minutes: number) {
+async function approve(minutes: number)
+{
   const status = (await request()).ok && (await debugAccess.read()).request;
   await debugAccessMessage({ action: "approve", id: (status as { id: string }).id, minutes });
 }
 
-it.each([[undefined], [{}], [{ reason: " " }], [{ reason: "x".repeat(501) }], [{ reason: "ok", extra: 1 }], [{ reason: "ok", retry: "yes" }]])("refuses request args %j", async args => {
+it.each([[undefined], [{}], [{ reason: " " }], [{ reason: "x".repeat(501) }], [{ reason: "ok", extra: 1 }], [{ reason: "ok", retry: "yes" }]])("refuses request args %j", async args =>
+{
   expect(await debugRequestAccess.run(args, [], { caller: "claude" })).toMatchObject({ ok: false, code: "tool_args_invalid" });
 });
 
-it("creates one pending request with its reason, opens the approval UI once and marks the badge", async () => {
+it("creates one pending request with its reason, opens the approval UI once and marks the badge", async () =>
+{
   const first = await request();
   expect(first).toMatchObject({ ok: true, value: { status: "pending_approval", expiresAt: Date.now() + 600_000 } });
   expect(await request("Another reason")).toEqual(first);
@@ -51,7 +55,8 @@ it("creates one pending request with its reason, opens the approval UI once and 
   expect(badge).toBe("D");
 });
 
-it("never replaces another badge with the debug mark", async () => {
+it("never replaces another badge with the debug mark", async () =>
+{
   badge = "?";
   await request();
   expect(badge).toBe("?");
@@ -59,7 +64,8 @@ it("never replaces another badge with the debug mark", async () => {
   expect(badge).toBe("?");
 });
 
-it("refuses debug calls before approval, after denial and after the approved time", async () => {
+it("refuses debug calls before approval, after denial and after the approved time", async () =>
+{
   expect(await debugChrome.checkAccess!({ api: "tabs.query" })).toMatchObject({ ok: false, code: "permission_missing" });
   await request();
   const { id } = (await debugAccess.read()).request!;
@@ -75,7 +81,8 @@ it("refuses debug calls before approval, after denial and after the approved tim
   expect(await request()).toMatchObject({ value: { status: "pending_approval" } });
 });
 
-it("approves only 10 or 60 minutes of a current request, and stop ends access at once", async () => {
+it("approves only 10 or 60 minutes of a current request, and stop ends access at once", async () =>
+{
   await request();
   const { id } = (await debugAccess.read()).request!;
   await expect(debugAccessMessage({ action: "approve", id, minutes: 5 })).rejects.toThrow("10 minutes or 1 hour");
@@ -86,14 +93,16 @@ it("approves only 10 or 60 minutes of a current request, and stop ends access at
   expect(await debugChrome.checkAccess!({})).toMatchObject({ code: "permission_missing" });
 });
 
-it("expires an unanswered request after ten minutes", async () => {
+it("expires an unanswered request after ten minutes", async () =>
+{
   await request();
   vi.setSystemTime(Date.now() + 600_000);
   expect(await request()).toMatchObject({ value: { status: "expired" } });
   await expect(debugAccessMessage({ action: "approve", id: (await debugAccess.read()).request!.id, minutes: 10 })).rejects.toThrow("expired");
 });
 
-it("calls a chrome API with JSON arguments and returns its JSON result", async () => {
+it("calls a chrome API with JSON arguments and returns its JSON result", async () =>
+{
   await approve(10);
   expect(await debugChrome.run({ api: "tabs.query", args: [{ url: ["https://meet.google.com/*"] }] }))
     .toEqual({ ok: true, value: { api: "tabs.query", result: tabs } });
@@ -102,25 +111,29 @@ it("calls a chrome API with JSON arguments and returns its JSON result", async (
 });
 
 it.each([[{}], [{ api: "tabs" }], [{ api: "tabs.query()" }], [{ api: "tabs.query", args: {} }], [{ api: "tabs.query", args: Array(11).fill(0) }],
-  [{ api: "tabs.query", extra: 1 }], [{ api: "cookies.getAll" }], [{ api: "storage.local.set", args: [{ debugAccess: {} }] }], [{ api: "tabs.missing" }], [{ api: "nothing.here" }]])("refuses debug call %j", async args => {
+  [{ api: "tabs.query", extra: 1 }], [{ api: "cookies.getAll" }], [{ api: "storage.local.set", args: [{ debugAccess: {} }] }], [{ api: "tabs.missing" }], [{ api: "nothing.here" }]])("refuses debug call %j", async args =>
+  {
   expect(await debugChrome.run(args)).toMatchObject({ ok: false, code: "tool_args_invalid" });
   expect(chrome.cookies.getAll).not.toHaveBeenCalled();
   expect(storageSet).not.toHaveBeenCalled();
 });
 
-function stubDebugger(response: unknown, attach = vi.fn(() => Promise.resolve())) {
+function stubDebugger(response: unknown, attach = vi.fn(() => Promise.resolve()))
+{
   const debuggerApi = { attach, sendCommand: vi.fn(() => Promise.resolve(response)), detach: vi.fn(() => Promise.resolve()) };
   Object.assign(chrome, { debugger: debuggerApi });
   return debuggerApi;
 }
 
-it.each([[{}], [{ tabId: 7 }], [{ tabId: "7", expression: "1" }], [{ tabId: 7, expression: " " }], [{ tabId: 7, expression: "1", extra: 1 }]])("refuses evaluate args %j", async args => {
+it.each([[{}], [{ tabId: 7 }], [{ tabId: "7", expression: "1" }], [{ tabId: 7, expression: " " }], [{ tabId: 7, expression: "1", extra: 1 }]])("refuses evaluate args %j", async args =>
+{
   const api = stubDebugger({ result: { type: "number", value: 1 } });
   expect(await debugEvaluate.run(args)).toMatchObject({ ok: false, code: "tool_args_invalid" });
   expect(api.attach).not.toHaveBeenCalled();
 });
 
-it("evaluates in the tab through an attached debugger, returns the value and detaches", async () => {
+it("evaluates in the tab through an attached debugger, returns the value and detaches", async () =>
+{
   await approve(10);
   expect(await debugEvaluate.checkAccess!({})).toBeUndefined();
   const api = stubDebugger({ result: { type: "object", value: { count: 2 } } });
@@ -131,7 +144,8 @@ it("evaluates in the tab through an attached debugger, returns the value and det
   expect(debugEvaluate.sensitive).toBe(true);
 });
 
-it("reports a thrown expression and a refused attach", async () => {
+it("reports a thrown expression and a refused attach", async () =>
+{
   const api = stubDebugger({ result: { type: "object" }, exceptionDetails: { text: "Uncaught", exception: { description: "ReferenceError: x is not defined" } } });
   expect(await debugEvaluate.run({ tabId: 7, expression: "x" })).toMatchObject({ ok: false, code: "tool_args_invalid", message: "The expression threw: ReferenceError: x is not defined" });
   expect(api.detach).toHaveBeenCalled();
@@ -141,7 +155,8 @@ it("reports a thrown expression and a refused attach", async () => {
   expect(await debugEvaluate.checkAccess!({})).toMatchObject({ ok: false, code: "permission_missing" });
 });
 
-it("refuses debug calls through the dispatcher until the user approves", async () => {
+it("refuses debug calls through the dispatcher until the user approves", async () =>
+{
   const dispatch = createDispatcher(new ProfileState(chrome.storage.local), new RequestLog(chrome.storage.local), debugTools, chrome.permissions, chrome.action, "0.2.0");
   const call = () => dispatch({ id: "1", protocolVersion, op: "call", tool: "debug.chrome", caller: "claude", args: { api: "tabs.query", args: [{}] } });
   expect(await call()).toMatchObject({ ok: false, code: "permission_missing" });
@@ -149,7 +164,8 @@ it("refuses debug calls through the dispatcher until the user approves", async (
   expect(await call()).toMatchObject({ ok: true, value: { result: tabs } });
 });
 
-it("shows the reason with time-limited approval buttons, then the active grant with Stop now", async () => {
+it("shows the reason with time-limited approval buttons, then the active grant with Stop now", async () =>
+{
   const dom = new JSDOM(`<div id="panel"></div><p id="message"></p>`);
   const send = vi.fn(async (message: Record<string, unknown>) => debugAccessMessage(message));
   const runtime = { sendMessage: send } as unknown as typeof chrome.runtime;
@@ -171,7 +187,8 @@ it("shows the reason with time-limited approval buttons, then the active grant w
   dom.window.close();
 });
 
-it("popup part shows only a pending debug request with its approval buttons, and nothing otherwise", async () => {
+it("popup part shows only a pending debug request with its approval buttons, and nothing otherwise", async () =>
+{
   const dom = new JSDOM(`<div id="panel"></div><p id="message"></p>`);
   const runtime = { sendMessage: vi.fn(async (message: Record<string, unknown>) => debugAccessMessage(message)) } as unknown as typeof chrome.runtime;
   const panel = dom.window.document.getElementById("panel")!;

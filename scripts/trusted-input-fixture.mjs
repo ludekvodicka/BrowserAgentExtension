@@ -44,7 +44,8 @@ const page = (body) => `<!doctype html><html><head><meta charset="utf-8"><title>
 <style>body{font:14px system-ui;margin:16px} [role=menu]{border:1px solid #444;display:inline-block;padding:4px;background:#fff}
 [role=menuitem]{padding:4px 12px;cursor:pointer} [role=menuitem]:hover{background:#def}</style></head><body>${body}</body></html>`;
 
-createServer((request, response) => {
+createServer((request, response) =>
+{
   const frame = request.url?.startsWith("/frame");
   response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
   response.end(page(frame ? part("Frame (127.0.0.1)")

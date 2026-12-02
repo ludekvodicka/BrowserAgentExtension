@@ -6,10 +6,12 @@ import { siteAccess, webOrigin } from "./siteAccess.ts";
 
 const downloadTimeoutMs = 25_000;
 
-function sanitizeFileName(raw: string): string | null {
+function sanitizeFileName(raw: string): string | null
+{
   const leaf = raw.split(/[/\\]/).pop() ?? "";
   let cleaned = "";
-  for (const char of leaf) {
+  for (const char of leaf)
+  {
     const code = char.charCodeAt(0);
     if (code >= 0x20 && code !== 0x7f)
       cleaned += char;
@@ -20,54 +22,72 @@ function sanitizeFileName(raw: string): string | null {
   return trimmed;
 }
 
-function splitDispositionParams(header: string): string[] {
+function splitDispositionParams(header: string): string[]
+{
   const parts: string[] = [];
   let current = "";
   let inQuotes = false;
   let escaped = false;
-  for (const char of header) {
-    if (escaped) {
+  for (const char of header)
+  {
+    if (escaped)
+    {
       current += char;
       escaped = false;
-    } else if (inQuotes && char === "\\") {
+    }
+    else if (inQuotes && char === "\\")
+    {
       current += char;
       escaped = true;
-    } else if (char === '"') {
+    }
+    else if (char === "\"")
+    {
       current += char;
       inQuotes = !inQuotes;
-    } else if (!inQuotes && char === ";") {
+    }
+    else if (!inQuotes && char === ";")
+    {
       parts.push(current);
       current = "";
-    } else current += char;
+    }
+    else current += char;
   }
   parts.push(current);
   return parts.slice(1);
 }
 
-function decodeRfc5987(raw: string): string | null {
-  const unquoted = raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2 ? raw.slice(1, -1) : raw;
+function decodeRfc5987(raw: string): string | null
+{
+  const unquoted = raw.startsWith("\"") && raw.endsWith("\"") && raw.length >= 2 ? raw.slice(1, -1) : raw;
   const match = /^([^']*)'[^']*'(.*)$/.exec(unquoted);
   if (!match)
     return null;
   const charset = match[1].trim().toLowerCase();
   const encoded = match[2];
-  if (charset === "utf-8" || charset === "utf8") {
-    try {
+  if (charset === "utf-8" || charset === "utf8")
+  {
+    try
+    {
       return decodeURIComponent(encoded);
-    } catch {
+    }
+    catch
+    {
       return null;
     }
-  } else if (charset === "iso-8859-1" || charset === "latin1")
+  }
+  else if (charset === "iso-8859-1" || charset === "latin1")
     return encoded.replace(/%([0-9a-fA-F]{2})/g, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
   else return null;
 }
 
-export function parseContentDispositionFileName(header: string | null): string | null {
+export function parseContentDispositionFileName(header: string | null): string | null
+{
   if (!header)
     return null;
   let extended: string | null = null;
   let plain: string | null = null;
-  for (const part of splitDispositionParams(header)) {
+  for (const part of splitDispositionParams(header))
+  {
     const equals = part.indexOf("=");
     if (equals < 0)
       continue;
@@ -75,13 +95,16 @@ export function parseContentDispositionFileName(header: string | null): string |
     const value = part.slice(equals + 1).trim();
     if (!value)
       continue;
-    if (key === "filename*") {
+    if (key === "filename*")
+    {
       const decoded = decodeRfc5987(value);
       const safe = decoded === null ? null : sanitizeFileName(decoded);
       if (safe)
         extended = safe;
-    } else if (key === "filename") {
-      const unquoted = value.startsWith('"') && value.endsWith('"') && value.length >= 2
+    }
+    else if (key === "filename")
+    {
+      const unquoted = value.startsWith("\"") && value.endsWith("\"") && value.length >= 2
         ? value.slice(1, -1).replace(/\\([\\"])/g, "$1") : value;
       const safe = sanitizeFileName(unquoted);
       if (safe)
@@ -91,13 +114,15 @@ export function parseContentDispositionFileName(header: string | null): string |
   return extended ?? plain;
 }
 
-export function normalizeMimeType(header: string | null): string {
+export function normalizeMimeType(header: string | null): string
+{
   if (!header)
     return "";
   return header.split(";")[0].trim().toLowerCase();
 }
 
-export function downloadWarning(status: number, mimeType: string): string | undefined {
+export function downloadWarning(status: number, mimeType: string): string | undefined
+{
   const non2xx = status < 200 || status >= 300;
   const html = mimeType === "text/html" || mimeType === "application/xhtml+xml";
   if (non2xx && html)
@@ -109,7 +134,8 @@ export function downloadWarning(status: number, mimeType: string): string | unde
   return undefined;
 }
 
-async function resolveDownloadTarget(args: unknown): Promise<{ tabId: number; url: string; origin: string } | ToolFailure> {
+async function resolveDownloadTarget(args: unknown): Promise<{ tabId: number; url: string; origin: string } | ToolFailure>
+{
   if (!isRecord(args) || Object.keys(args).some(key => key !== "tabId" && key !== "url")
     || !integer(args.tabId) || typeof args.url !== "string" || !args.url || args.url.length > 8000)
     return invalid("page.download takes {tabId, url} with a tabId from page.tabs and an http(s) url without credentials. Use CLI --out <file>.");
@@ -127,13 +153,15 @@ async function resolveDownloadTarget(args: unknown): Promise<{ tabId: number; ur
   return { tabId: selected.tab.id!, url: args.url, origin: selected.origin };
 }
 
-async function checkDownloadAccess(args: unknown): Promise<ToolFailure | void> {
+async function checkDownloadAccess(args: unknown): Promise<ToolFailure | void>
+{
   const target = await resolveDownloadTarget(args);
   if ("ok" in target)
     return target;
 }
 
-async function runDownload(args: unknown): Promise<ToolResult> {
+async function runDownload(args: unknown): Promise<ToolResult>
+{
   const target = await resolveDownloadTarget(args);
   if ("ok" in target)
     return target;
@@ -141,7 +169,8 @@ async function runDownload(args: unknown): Promise<ToolResult> {
   if (busy.has(tabId))
     return missing("Another page operation is running in this tab. Wait for its result before retrying.");
   busy.add(tabId);
-  try {
+  try
+  {
     const allowedOrigins = await siteAccess.allowed();
     const [injection] = await chrome.scripting.executeScript({
       target: { tabId, frameIds: [0] },
@@ -152,7 +181,8 @@ async function runDownload(args: unknown): Promise<ToolResult> {
     const result = injection?.result;
     if (!result)
       return missing("The page changed during the download. Inspect the tab and retry.");
-    switch (result.kind) {
+    switch (result.kind)
+    {
       case "origin_mismatch":
         return missing("The tab navigated to a different origin before the download started. Inspect the tab and retry.");
       case "redirect_denied":
@@ -174,7 +204,8 @@ async function runDownload(args: unknown): Promise<ToolResult> {
         const originRefused = await siteAccess.check(origin);
         if (originRefused)
           return originRefused;
-        if (finalOrigin !== origin) {
+        if (finalOrigin !== origin)
+        {
           const finalRefused = await siteAccess.check(finalOrigin);
           if (finalRefused)
             return finalRefused;
@@ -198,9 +229,13 @@ async function runDownload(args: unknown): Promise<ToolResult> {
       }
       default: throw new Error("Unknown download result.");
     }
-  } catch {
+  }
+  catch
+  {
     return missing("The page or its permission changed, or scripting is unavailable. Inspect the tab before retrying.");
-  } finally {
+  }
+  finally
+  {
     busy.delete(tabId);
   }
 }

@@ -16,18 +16,21 @@ import { requestPipe } from "../pipeClient.ts";
 const cleanup: (() => void)[] = [];
 afterEach(() => { vi.useRealTimers(); cleanup.splice(0).reverse().forEach(fn => fn()); });
 
-async function fakeProfile(silent = false, version = protocolVersion) {
+async function fakeProfile(silent = false, version = protocolVersion)
+{
   const id = randomUUID();
   const profile: ProfileInfo = { instanceId: id, label: null, agentAccess: true, extensionVersion: "0.1.0", protocolVersion: version,
     tools: [{ id: "fixture.session.read", section: "fixture", group: "session", title: "Fixture session", hosts: [], sensitive: true, enabled: true }] };
   const calls: PipeRequest[] = [];
   const sockets = new Set<Socket>();
-  const server = createServer(socket => {
+  const server = createServer(socket =>
+  {
     sockets.add(socket);
     socket.on("close", () => sockets.delete(socket));
     socket.on("error", () => {});
     let buffer = "";
-    socket.on("data", chunk => {
+    socket.on("data", chunk =>
+    {
       buffer += chunk.toString();
       if (!buffer.includes("\n"))
         return;
@@ -46,7 +49,8 @@ async function fakeProfile(silent = false, version = protocolVersion) {
   return { pipe, profile, calls };
 }
 
-it("real CLI refuses sensitive output before call and writes only the requested file", async () => {
+it("real CLI refuses sensitive output before call and writes only the requested file", async () =>
+{
   const fixture = await fakeProfile();
   const args = ["call", fixture.profile.instanceId, "fixture.session.read"];
   expect(await runCli(args)).toMatchObject({ exitCode: 3, output: { code: "output_required" } });
@@ -69,7 +73,8 @@ it("real CLI refuses sensitive output before call and writes only the requested 
   expect(fixture.calls.filter(request => request.op === "call")).toEqual([{ op: "call", protocolVersion, tool: "fixture.session.read", caller: "cli" }]);
 });
 
-it("list omits an unresponsive pipe after three seconds and retains live unlabeled profiles", async () => {
+it("list omits an unresponsive pipe after three seconds and retains live unlabeled profiles", async () =>
+{
   const live = await fakeProfile();
   const silent = await fakeProfile(true);
   const result = await runCli(["list"]);
@@ -81,41 +86,47 @@ it("list omits an unresponsive pipe after three seconds and retains live unlabel
   expect(silent.calls.every(request => request.op === "describe")).toBe(true);
 });
 
-it("protocol skew is refused before a tool call", async () => {
+it("protocol skew is refused before a tool call", async () =>
+{
   const fixture = await fakeProfile(false, 99);
   expect(await requestPipe(fixture.pipe, { op: "describe", protocolVersion })).toMatchObject({ code: "protocol_mismatch" });
   expect(fixture.calls.every(request => request.op === "describe")).toBe(true);
 });
 
-it("version 1 peers are refused before a tool call", async () => {
+it("version 1 peers are refused before a tool call", async () =>
+{
   const fixture = await fakeProfile(false, 1);
   expect(await requestPipe(fixture.pipe, { op: "describe", protocolVersion })).toMatchObject({ code: "protocol_mismatch" });
   expect(fixture.calls.every(request => request.op === "describe")).toBe(true);
 });
 
-it("passes JSON object arguments through the real pipe and returns a compact profile without tools", async () => {
+it("passes JSON object arguments through the real pipe and returns a compact profile without tools", async () =>
+{
   const fixture = await fakeProfile();
   fixture.profile.tools[0].sensitive = false;
-  const result = await runCli(["call", fixture.profile.instanceId, "fixture.session.read", "--args", '{"a":1}']);
+  const result = await runCli(["call", fixture.profile.instanceId, "fixture.session.read", "--args", "{\"a\":1}"]);
   expect(result).toMatchObject({ exitCode: 0, output: { ok: true, profile: { instanceId: fixture.profile.instanceId, label: null, extensionVersion: "0.1.0" } } });
   expect((result.output as { profile: Record<string, unknown> }).profile).not.toHaveProperty("tools");
   expect(fixture.calls.filter(request => request.op === "call"))
     .toEqual([{ op: "call", protocolVersion, tool: "fixture.session.read", caller: "cli", args: { a: 1 } }]);
 });
 
-it("decodes image dataUrl directly to binary when --out ends with .jpg or .png, omitting dataUrl from stdout", async () => {
+it("decodes image dataUrl directly to binary when --out ends with .jpg or .png, omitting dataUrl from stdout", async () =>
+{
   const id = randomUUID();
   const profile: ProfileInfo = { instanceId: id, label: null, agentAccess: true, extensionVersion: "0.7.0", protocolVersion,
     tools: [{ id: "page.capture", section: "page", group: "control", title: "Capture", hosts: [], sensitive: true, enabled: true }] };
   const rawBytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
   const dataUrl = `data:image/jpeg;base64,${rawBytes.toString("base64")}`;
   const sockets = new Set<Socket>();
-  const server = createServer(socket => {
+  const server = createServer(socket =>
+  {
     sockets.add(socket);
     socket.on("close", () => sockets.delete(socket));
     socket.on("error", () => {});
     let buffer = "";
-    socket.on("data", chunk => {
+    socket.on("data", chunk =>
+    {
       buffer += chunk.toString();
       if (!buffer.includes("\n"))
         return;
@@ -143,7 +154,8 @@ it("decodes image dataUrl directly to binary when --out ends with .jpg or .png, 
   expect(await runCli(["call", id, "page.capture", "--out", wrong])).toMatchObject({ exitCode: 3, output: { code: "tool_args_invalid" } });
 });
 
-it("sends each --file by name and base64 content; a missing file exits 2 before discovery", async () => {
+it("sends each --file by name and base64 content; a missing file exits 2 before discovery", async () =>
+{
   const fixture = await fakeProfile();
   fixture.profile.tools[0].sensitive = false;
   const base = fileURLToPath(new URL("../../../.aidocs/temp/", import.meta.url));
@@ -162,14 +174,16 @@ it("sends each --file by name and base64 content; a missing file exits 2 before 
   expect(fixture.calls).toHaveLength(calls);
 });
 
-it.each(["[1]", "not json", "null", "true", "1", '"text"'])("refuses invalid arguments %s before discovery", async args => {
+it.each(["[1]", "not json", "null", "true", "1", "\"text\""])("refuses invalid arguments %s before discovery", async args =>
+{
   const fixture = await fakeProfile();
   expect(await runCli(["call", fixture.profile.instanceId, "fixture.session.read", "--args", args]))
     .toMatchObject({ exitCode: 2, output: { code: "usage", message: expect.stringContaining("--args") as unknown } });
   expect(fixture.calls).toEqual([]);
 });
 
-it("duplicate labels refuse the call and identify both instances", async () => {
+it("duplicate labels refuse the call and identify both instances", async () =>
+{
   const a = await fakeProfile();
   const b = await fakeProfile();
   const label = `fixture-${randomUUID()}`;
@@ -182,12 +196,14 @@ it("duplicate labels refuse the call and identify both instances", async () => {
   expect([...a.calls, ...b.calls].every(request => request.op === "describe")).toBe(true);
 });
 
-it("invalid CLI grammar exits 2 before discovery", async () => {
+it("invalid CLI grammar exits 2 before discovery", async () =>
+{
   for (const argv of [[], ["unknown"], ["list", "extra"], ["call"], ["call", "work", "tool", "--out"], ["call", "work", "tool", "--bad", "x"]])
     expect(await runCli(argv)).toMatchObject({ exitCode: 2, output: { code: "usage" } });
 });
 
-it("writes response.file binary bytes (> 1 MiB) directly to --out, prints metadata only, and writes nothing on refusal", async () => {
+it("writes response.file binary bytes (> 1 MiB) directly to --out, prints metadata only, and writes nothing on refusal", async () =>
+{
   const id = randomUUID();
   const profile: ProfileInfo = { instanceId: id, label: null, agentAccess: true, extensionVersion: "0.8.0", protocolVersion,
     tools: [{ id: "page.download", section: "page", group: "control", title: "Download a file from an approved site (file only)", hosts: [], sensitive: true, enabled: true }] };
@@ -196,12 +212,14 @@ it("writes response.file binary bytes (> 1 MiB) directly to --out, prints metada
     payload[i] = (i * 17 + 3) & 0xff;
   let mode: "ok" | "too_large" = "ok";
   const sockets = new Set<Socket>();
-  const server = createServer(socket => {
+  const server = createServer(socket =>
+  {
     sockets.add(socket);
     socket.on("close", () => sockets.delete(socket));
     socket.on("error", () => {});
     let buffer = "";
-    socket.on("data", chunk => {
+    socket.on("data", chunk =>
+    {
       buffer += chunk.toString();
       if (!buffer.includes("\n"))
         return;
@@ -228,7 +246,7 @@ it("writes response.file binary bytes (> 1 MiB) directly to --out, prints metada
   cleanup.push(() => { sockets.forEach(socket => socket.destroy()); server.close(); });
 
   // Without --out, CLI refuses with output_required before sending a call.
-  expect(await runCli(["call", id, "page.download", "--args", '{"tabId":7,"url":"https://docs.example/a.docx"}']))
+  expect(await runCli(["call", id, "page.download", "--args", "{\"tabId\":7,\"url\":\"https://docs.example/a.docx\"}"]))
     .toMatchObject({ exitCode: 3, output: { code: "output_required" } });
 
   const base = fileURLToPath(new URL("../../../.aidocs/temp/", import.meta.url));
@@ -237,7 +255,7 @@ it("writes response.file binary bytes (> 1 MiB) directly to --out, prints metada
   cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
 
   const out = join(directory, "report.docx");
-  const ok = await runCli(["call", id, "page.download", "--args", '{"tabId":7,"url":"https://docs.example/a.docx"}', "--out", out]);
+  const ok = await runCli(["call", id, "page.download", "--args", "{\"tabId\":7,\"url\":\"https://docs.example/a.docx\"}", "--out", out]);
   expect(ok).toMatchObject({
     exitCode: 0,
     output: {
@@ -259,7 +277,7 @@ it("writes response.file binary bytes (> 1 MiB) directly to --out, prints metada
 
   mode = "too_large";
   const missingOut = join(directory, "too-big.docx");
-  const refused = await runCli(["call", id, "page.download", "--args", '{"tabId":7,"url":"https://docs.example/huge.docx"}', "--out", missingOut]);
+  const refused = await runCli(["call", id, "page.download", "--args", "{\"tabId\":7,\"url\":\"https://docs.example/huge.docx\"}", "--out", missingOut]);
   expect(refused).toMatchObject({ exitCode: 3, output: { code: "result_too_large" } });
   expect(existsSync(missingOut)).toBe(false);
 });

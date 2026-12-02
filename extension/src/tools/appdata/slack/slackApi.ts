@@ -7,7 +7,8 @@ export type SlackReadMethod = typeof methods[number];
 export type SlackApiArgs = { teamId: string; method: SlackReadMethod; params: Record<string, string | number | boolean> };
 export type SlackApiValue = Record<string, unknown> & { ok: boolean; error?: string; retryAfter?: number };
 
-function validArgs(args: unknown): args is SlackApiArgs {
+function validArgs(args: unknown): args is SlackApiArgs
+{
   return isRecord(args) && typeof args.teamId === "string" && /^T[A-Z0-9]+$/.test(args.teamId)
     && methods.some(method => method === args.method) && isRecord(args.params)
     && Object.values(args.params).every(value => typeof value === "string" || typeof value === "boolean"
@@ -21,11 +22,13 @@ export const slackApi: BrowserTool = {
   title: "Slack: read workspace data (read-only)",
   hosts: ["https://*.slack.com/*"],
   sensitive: false,
-  async run(args) {
+  async run(args)
+  {
     if (!validArgs(args))
       return { ok: false, code: "tool_args_invalid",
         message: "Use --args with a teamId (T followed by uppercase letters/digits), an allowed Slack read method, and flat string/number/boolean params." };
-    try {
+    try
+    {
       const [tab] = await chrome.tabs.query({ url: "https://app.slack.com/*", discarded: false });
       if (tab?.id === undefined)
         return { ok: false, code: "tab_missing", message: "Open app.slack.com in this browser profile, then request the tool again." };
@@ -34,7 +37,8 @@ export const slackApi: BrowserTool = {
       const result = injection?.result;
       if (!result)
         throw new Error("Missing Slack result.");
-      switch (result.kind) {
+      switch (result.kind)
+      {
         case "not_signed_in":
           return { ok: false, code: "not_signed_in", message: "Sign in to the requested Slack workspace at app.slack.com in this browser profile." };
         case "response":
@@ -43,7 +47,9 @@ export const slackApi: BrowserTool = {
           throw new Error("Slack request failed.");
         default: throw new Error("Unknown Slack result.");
       }
-    } catch {
+    }
+    catch
+    {
       return { ok: false, code: "extension_error", message: "Could not read Slack. Check the open app.slack.com tab and retry, or reload the extension." };
     }
   },

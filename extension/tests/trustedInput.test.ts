@@ -19,11 +19,13 @@ const windows: JSDOM[] = [];
 const rect = ({ left, top, width, height }: Box) => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON() {} });
 
 // A jsdom page whose elements have the boxes given by data-box="left,top,width,height"; elementFromPoint picks the last box that holds the point.
-function page(html: string, url = "https://support.example/doc") {
+function page(html: string, url = "https://support.example/doc")
+{
   const dom = new JSDOM(html, { url, runScripts: "outside-only", pretendToBeVisual: true });
   windows.push(dom);
   const win = dom.window;
-  const box = (element: Element): Box => {
+  const box = (element: Element): Box =>
+  {
     const [left, top, width, height] = (element.getAttribute("data-box") ?? "0,0,0,0").split(",").map(Number);
     return { left, top, width, height };
   };
@@ -32,14 +34,16 @@ function page(html: string, url = "https://support.example/doc") {
   Object.defineProperty(win.HTMLElement.prototype, "isContentEditable", { get(this: HTMLElement) { return this.getAttribute("contenteditable") === "true"; } });
   const scrollIntoView = vi.fn();
   win.HTMLElement.prototype.scrollIntoView = scrollIntoView;
-  win.document.elementFromPoint = (x: number, y: number) => [...win.document.querySelectorAll("[data-box]")].filter(element => {
+  win.document.elementFromPoint = (x: number, y: number) => [...win.document.querySelectorAll("[data-box]")].filter(element =>
+  {
     const b = box(element);
     return x >= b.left && x < b.left + b.width && y >= b.top && y < b.top + b.height;
   }).at(-1) ?? null;
   const execute = win.eval(`(${pageDocument.toString()})`) as (command: PageCommand) => PageDocumentResult;
   const offset = win.eval(`(${frameOffset.toString()})`) as (step: FrameOffsetStep) => FrameOffsetResult | Promise<FrameOffsetResult>;
   // Stands in for the browser: a trusted mousemove reaches whatever element is at the point.
-  const trustedMove = (x: number, y: number) => {
+  const trustedMove = (x: number, y: number) =>
+  {
     const pointer = (win as unknown as { __browserAgentPointer?: { listener: (event: unknown) => void } }).__browserAgentPointer;
     const hit = win.document.elementFromPoint(x, y);
     pointer?.listener({ isTrusted: true, composedPath: () => hit ? [hit] : [], target: hit });
@@ -53,7 +57,8 @@ let permitted: Set<string>;
 let session: Record<string, unknown>;
 let sent: { method: string; params?: Record<string, unknown>; sessionId?: string }[];
 let onCommand: (method: string, params?: Record<string, unknown>) => unknown;
-beforeEach(() => {
+beforeEach(() =>
+{
   data = { instanceId: "00000000-0000-4000-8000-000000000000", agentAccess: true, enabledTools: [...pageTools, ...trustedPageTools].map(tool => tool.id) };
   permitted = new Set();
   session = {};
@@ -68,7 +73,8 @@ beforeEach(() => {
     tabs: { get: vi.fn(() => Promise.resolve({ id: 7, windowId: 1, url: "https://support.example/doc", title: "Doc", active: true, status: "complete" })), query: vi.fn(() => Promise.resolve([])) },
     scripting: { executeScript: vi.fn() },
     debugger: { attach: vi.fn(() => Promise.resolve()), detach: vi.fn(() => Promise.resolve()),
-      sendCommand: vi.fn((target: { sessionId?: string }, method: string, params?: Record<string, unknown>) => {
+      sendCommand: vi.fn((target: { sessionId?: string }, method: string, params?: Record<string, unknown>) =>
+      {
         sent.push({ method, params, sessionId: target.sessionId });
         if (method === "Page.getLayoutMetrics")
           return Promise.resolve({ cssLayoutViewport: { clientWidth: 1000, clientHeight: 800 }, cssVisualViewport: { clientWidth: 1280, clientHeight: 720 } });
@@ -76,14 +82,16 @@ beforeEach(() => {
       }) },
   });
 });
-afterEach(async () => {
+afterEach(async () =>
+{
   windows.splice(0).forEach(dom => dom.window.close());
   await debuggerSessions.detach(7);
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
-it("turns key combinations into trusted CDP key events with modifiers held around the key", () => {
+it("turns key combinations into trusted CDP key events with modifiers held around the key", () =>
+{
   expect(keyEvents("Control+Shift+E", "other")).toEqual([
     { type: "rawKeyDown", modifiers: 2, key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17 },
     { type: "rawKeyDown", modifiers: 10, key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16 },
@@ -104,18 +112,20 @@ it("turns key combinations into trusted CDP key events with modifiers held aroun
     expect(keyEvents(bad, "other")).toBeNull();
 });
 
-it("types text as IME commits with a real Enter between lines", () => {
+it("types text as IME commits with a real Enter between lines", () =>
+{
   const steps = typingSteps("Dobrý den\r\n\nřádek", "other");
   expect(steps.map(step => "insert" in step ? step.insert : step.keys[0].key)).toEqual(["Dobrý den", "Enter", "Enter", "řádek"]);
 });
 
-it("locates the visible centre of an element, refuses covered, disabled and off-screen elements, and scrolls only when needed", () => {
+it("locates the visible centre of an element, refuses covered, disabled and off-screen elements, and scrolls only when needed", () =>
+{
   const p = page(`<button data-box="10,20,100,40">Track changes</button><div data-box="300,300,50,50" id="cover-host"><button data-box="300,300,50,50">Under</button></div>
     <div data-box="300,300,50,50" id="overlay">Overlay</div><button disabled data-box="0,500,10,10">Off</button><button data-box="0,0,0,0">Gone</button><button data-box="900,700,200,200">Edge</button>`);
   expect(p.execute(locate({ locator: { selector: "button:not([disabled])" } }))).toMatchObject({ code: "tab_not_ready" });
   expect(p.execute(locate({ locator: { role: "button", name: "Track changes" } }))).toEqual({ ok: true, status: "located", point: { x: 60, y: 40 }, hidden: false, url: "https://support.example/doc", target: "button \"Track changes\"" });
   expect(p.scrollIntoView).not.toHaveBeenCalled();
-  expect(p.execute(locate({ locator: { role: "button", name: "Under" } }))).toMatchObject({ code: "tab_not_ready", message: expect.stringContaining('"Overlay" covers button "Under"') as unknown });
+  expect(p.execute(locate({ locator: { role: "button", name: "Under" } }))).toMatchObject({ code: "tab_not_ready", message: expect.stringContaining("\"Overlay\" covers button \"Under\"") as unknown });
   expect(p.execute(locate({ locator: { role: "button", name: "Off" } }))).toMatchObject({ code: "tab_not_ready", message: expect.stringContaining("disabled") as unknown });
   // The element sticks out of the 1024x768 jsdom viewport: it is scrolled to the centre and clicked in its visible part.
   expect(p.execute(locate({ locator: { role: "button", name: "Edge" } }))).toMatchObject({ ok: true, point: { x: 962, y: 734 } });
@@ -123,20 +133,22 @@ it("locates the visible centre of an element, refuses covered, disabled and off-
   expect(p.execute(locate({ origins: ["https://other.example"], locator: { role: "button", name: "Edge" } }))).toMatchObject({ code: "permission_missing" });
 });
 
-it("verifies that the trusted pointer reached the element and ignores untrusted events", () => {
-  const p = page('<span data-box="0,0,200,100" id="menu"><button data-box="10,10,80,30">Open<b data-box="20,15,10,10">icon</b></button></span>');
+it("verifies that the trusted pointer reached the element and ignores untrusted events", () =>
+{
+  const p = page("<span data-box=\"0,0,200,100\" id=\"menu\"><button data-box=\"10,10,80,30\">Open<b data-box=\"20,15,10,10\">icon</b></button></span>");
   expect(p.execute(locate({ locator: { role: "button", name: "Openicon" } }))).toMatchObject({ point: { x: 50, y: 25 } });
   p.document.querySelector("button")!.dispatchEvent(new p.win.MouseEvent("mousemove", { bubbles: true }));
   expect(p.execute({ ...locate(), operation: "verify" })).toMatchObject({ code: "tab_not_ready", message: expect.stringContaining("No trusted pointer event") as unknown });
   p.trustedMove(150, 80);
-  expect(p.execute({ ...locate(), operation: "verify" })).toMatchObject({ message: expect.stringContaining('reached span "') as unknown });
+  expect(p.execute({ ...locate(), operation: "verify" })).toMatchObject({ message: expect.stringContaining("reached span \"") as unknown });
   p.trustedMove(25, 20);
   expect(p.execute({ ...locate(), operation: "verify", nonce: "other" })).toMatchObject({ message: expect.stringContaining("missing") as unknown });
   expect(p.execute({ ...locate(), operation: "verify" })).toEqual({ ok: true, status: "hit" });
 });
 
-it("focuses or selects an element before keyboard input and refuses elements without focus", () => {
-  const p = page('<input data-box="0,0,100,20" value="old text"><div data-box="0,30,100,20" contenteditable="true">old</div><div data-box="0,60,100,20" tabindex="-1" role="note">Note</div><span data-box="0,90,50,10" role="button">Plain</span>');
+it("focuses or selects an element before keyboard input and refuses elements without focus", () =>
+{
+  const p = page("<input data-box=\"0,0,100,20\" value=\"old text\"><div data-box=\"0,30,100,20\" contenteditable=\"true\">old</div><div data-box=\"0,60,100,20\" tabindex=\"-1\" role=\"note\">Note</div><span data-box=\"0,90,50,10\" role=\"button\">Plain</span>");
   expect(p.execute(locate({ prepare: "select", locator: { selector: "input" } }))).toEqual({ ok: true, status: "focused", hidden: false });
   const input = p.document.querySelector("input")!;
   expect([p.document.activeElement, input.selectionStart, input.selectionEnd]).toEqual([input, 0, 8]);
@@ -146,8 +158,9 @@ it("focuses or selects an element before keyboard input and refuses elements wit
   expect(p.execute(locate({ prepare: "focus", locator: { selector: "span" } }))).toMatchObject({ message: expect.stringContaining("does not take keyboard focus") as unknown });
 });
 
-it("adds each frame's content box, border, padding and scale while the point travels to the top page", async () => {
-  const p = page('<iframe data-box="100,50,400,300" style="padding: 5px 0 0 7px"></iframe><iframe data-box="0,0,10,10"></iframe>');
+it("adds each frame's content box, border, padding and scale while the point travels to the top page", async () =>
+{
+  const p = page("<iframe data-box=\"100,50,400,300\" style=\"padding: 5px 0 0 7px\"></iframe><iframe data-box=\"0,0,10,10\"></iframe>");
   const [frame, other] = [...p.document.querySelectorAll("iframe")];
   Object.defineProperty(frame, "clientLeft", { value: 2 });
   Object.defineProperty(frame, "clientTop", { value: 3 });
@@ -170,8 +183,9 @@ it("adds each frame's content box, border, padding and scale while the point tra
   expect(p.offset({ phase: "post", nonce: "n2", origins, point: { x: 1, y: 1 } })).toMatchObject({ ok: false });
 });
 
-it("relays the point from a middle frame to its parent", () => {
-  const p = page('<iframe data-box="0,0,500,500"></iframe>');
+it("relays the point from a middle frame to its parent", () =>
+{
+  const p = page("<iframe data-box=\"0,0,500,500\"></iframe>");
   const middle = p.document.querySelector("iframe")!.contentWindow!;
   const inner = middle.document.createElement("iframe");
   middle.document.body.append(inner);
@@ -185,13 +199,15 @@ it("relays the point from a middle frame to its parent", () => {
   expect(posted).toHaveBeenCalledWith({ browserAgentFrame: "n3", x: 35, y: 46 }, "*");
 });
 
-it("keeps one debugger session for a burst, detaches when idle, and waits until the debugging bar stops resizing the page", async () => {
+it("keeps one debugger session for a burst, detaches when idle, and waits until the debugging bar stops resizing the page", async () =>
+{
   const heights = [800, 760, 760];
   const api = { attach: vi.fn(() => Promise.resolve()), detach: vi.fn(() => Promise.resolve()),
     sendCommand: vi.fn((_target: unknown, method: string) => Promise.resolve(method === "Page.getLayoutMetrics" ? { cssLayoutViewport: { clientWidth: 1000, clientHeight: heights.shift() ?? 760 } } : { value: method })) };
   const sessions = new DebuggerSessions(() => api, () => chrome.storage.session, { idleMs: 40, settleMs: 0, pollMs: 0 });
   expect(sessions.state()).toEqual({ tabs: 0, idleUntil: null });
-  expect(await sessions.run(7, send => {
+  expect(await sessions.run(7, send =>
+  {
     expect(sessions.state()).toEqual({ tabs: 1, idleUntil: null });
     return send("Input.insertText", { text: "a" });
   })).toEqual({ value: "Input.insertText" });
@@ -207,7 +223,8 @@ it("keeps one debugger session for a burst, detaches when idle, and waits until 
   await sessions.detach(7);
 });
 
-it("refuses when DevTools holds the tab, reattaches its own stale session, and reports a closed tab", async () => {
+it("refuses when DevTools holds the tab, reattaches its own stale session, and reports a closed tab", async () =>
+{
   const api = { attach: vi.fn(), detach: vi.fn(), sendCommand: vi.fn(() => Promise.resolve({ cssLayoutViewport: { clientWidth: 1, clientHeight: 1 } })) };
   const sessions = new DebuggerSessions(() => api, () => chrome.storage.session, { settleMs: 0, pollMs: 0 });
   api.attach.mockRejectedValueOnce(new Error("Another debugger is already attached to the tab with id: 7.")).mockResolvedValueOnce(undefined);
@@ -220,17 +237,20 @@ it("refuses when DevTools holds the tab, reattaches its own stale session, and r
   await sessions.detach(7);
   api.attach.mockRejectedValueOnce(new Error("No tab with given id 7."));
   expect(await sessions.run(7, () => Promise.resolve("never"))).toMatchObject({ code: "tab_missing" });
-  api.sendCommand.mockImplementation(() => {
+  api.sendCommand.mockImplementation(() =>
+  {
     sessions.detached({ tabId: 7 }, "target_closed");
     return Promise.reject(new Error("Detached while handling command."));
   });
   expect(await sessions.run(7, send => send("Input.insertText"))).toMatchObject({ code: "tab_missing" });
 });
 
-it("respects Cancel on the debugging bar: the operation stops and the tab is refused for ten minutes", async () => {
+it("respects Cancel on the debugging bar: the operation stops and the tab is refused for ten minutes", async () =>
+{
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-11-27T10:00:00Z"));
-  const api = { attach: vi.fn(() => Promise.resolve()), detach: vi.fn(() => Promise.resolve()), sendCommand: vi.fn((_target: unknown, method: string) => {
+  const api = { attach: vi.fn(() => Promise.resolve()), detach: vi.fn(() => Promise.resolve()), sendCommand: vi.fn((_target: unknown, method: string) =>
+  {
     if (method === "Page.getLayoutMetrics")
       return Promise.resolve({ cssLayoutViewport: { clientWidth: 1, clientHeight: 1 } });
     sessions.detached({ tabId: 7 }, "canceled_by_user");
@@ -246,15 +266,19 @@ it("respects Cancel on the debugging bar: the operation stops and the tab is ref
   await sessions.detach(7);
 });
 
-async function setupDispatch(frames: Record<number, ReturnType<typeof page>>) {
+async function setupDispatch(frames: Record<number, ReturnType<typeof page>>)
+{
   const access = new SiteAccess();
-  for (const origin of new Set(Object.values(frames).map(frame => frame.win.origin))) {
+  for (const origin of new Set(Object.values(frames).map(frame => frame.win.origin)))
+  {
     permitted.add(hostPattern(origin));
     await access.beginApproval(origin, null);
   }
-  vi.mocked(chrome.scripting.executeScript).mockImplementation(((injection: { func: { name: string }; args: unknown[]; target: { allFrames?: boolean; documentIds?: string[]; frameIds?: number[] } }) => {
+  vi.mocked(chrome.scripting.executeScript).mockImplementation(((injection: { func: { name: string }; args: unknown[]; target: { allFrames?: boolean; documentIds?: string[]; frameIds?: number[] } }) =>
+  {
     const ids = injection.target.allFrames ? Object.keys(frames).map(Number) : injection.target.documentIds ? [Number(injection.target.documentIds[0].slice(3))] : injection.target.frameIds!;
-    return Promise.resolve(ids.map(frameId => {
+    return Promise.resolve(ids.map(frameId =>
+    {
       const frame = frames[frameId];
       const step = injection.args[0] as FrameOffsetStep;
       const result: unknown = injection.func.name === "frameOffset"
@@ -273,10 +297,12 @@ async function setupDispatch(frames: Record<number, ReturnType<typeof page>>) {
   return { call, log, refs: snapshot.ok && "value" in snapshot ? (snapshot.value as { elements: { ref: string; role: string; name: string }[] }).elements : [] };
 }
 
-it("clicks a ref with trusted mouse events after the pointer check, and refuses without pressing when the check fails", async () => {
-  const top = page('<button data-box="10,20,100,40">Review</button><button data-box="10,100,100,40">Track changes</button><div data-box="10,300,100,40">Overlay</div>');
+it("clicks a ref with trusted mouse events after the pointer check, and refuses without pressing when the check fails", async () =>
+{
+  const top = page("<button data-box=\"10,20,100,40\">Review</button><button data-box=\"10,100,100,40\">Track changes</button><div data-box=\"10,300,100,40\">Overlay</div>");
   const { call, refs } = await setupDispatch({ 0: top });
-  onCommand = (method, params) => {
+  onCommand = (method, params) =>
+  {
     if (method === "Input.dispatchMouseEvent" && params?.type === "mouseMoved")
       top.trustedMove(params.x as number, params.y as number);
     return {};
@@ -288,23 +314,27 @@ it("clicks a ref with trusted mouse events after the pointer check, and refuses 
     ["mouseMoved", 61, 0], ["mouseMoved", 60, 0], ["mousePressed", 60, 1], ["mouseReleased", 60, 1], ["mousePressed", 60, 2], ["mouseReleased", 60, 2]]);
   sent = [];
   // The overlay moves over the button after it was located: the trusted move reaches the overlay, so nothing is pressed.
-  onCommand = (method, params) => {
-    if (method === "Input.dispatchMouseEvent" && params?.type === "mouseMoved") {
+  onCommand = (method, params) =>
+  {
+    if (method === "Input.dispatchMouseEvent" && params?.type === "mouseMoved")
+    {
       top.document.querySelector("div")!.setAttribute("data-box", "10,100,100,40");
       top.trustedMove(params.x as number, params.y as number);
     }
     return {};
   };
   expect(await call("page.input", { tabId: 7, selector: "button:nth-of-type(2)", action: "click" })).toMatchObject({ ok: false, code: "tab_not_ready",
-    message: expect.stringContaining('reached div "Overlay" instead of button "Track changes"') as unknown });
+    message: expect.stringContaining("reached div \"Overlay\" instead of button \"Track changes\"") as unknown });
   expect(sent.some(item => item.params?.type === "mousePressed")).toBe(false);
 });
 
-it("clicks inside a granted cross-origin frame at its top-page point and refuses an ungranted frame", async () => {
-  const top = page('<iframe data-box="0,0,800,600"></iframe>');
-  const frame = page('<button data-box="40,30,20,20">Mode</button>', "https://editor.example/doc");
+it("clicks inside a granted cross-origin frame at its top-page point and refuses an ungranted frame", async () =>
+{
+  const top = page("<iframe data-box=\"0,0,800,600\"></iframe>");
+  const frame = page("<button data-box=\"40,30,20,20\">Mode</button>", "https://editor.example/doc");
   const { call, refs } = await setupDispatch({ 0: top, 1: frame });
-  onCommand = (method, params) => {
+  onCommand = (method, params) =>
+  {
     if (method === "Input.dispatchMouseEvent" && params?.type === "mouseMoved")
       frame.trustedMove(50, 40);
     return {};
@@ -316,8 +346,9 @@ it("clicks inside a granted cross-origin frame at its top-page point and refuses
   expect(await call("page.input", { tabId: 7, ref: mode.ref, action: "click" })).toMatchObject({ code: "permission_missing" });
 });
 
-it("types at the focus, presses shortcuts, fills a field and scrolls, all as trusted CDP input", async () => {
-  const top = page('<textarea data-box="0,0,300,100">old</textarea>');
+it("types at the focus, presses shortcuts, fills a field and scrolls, all as trusted CDP input", async () =>
+{
+  const top = page("<textarea data-box=\"0,0,300,100\">old</textarea>");
   const { call, refs, log } = await setupDispatch({ 0: top });
   expect(await call("page.input", { tabId: 7, action: "type", text: "Ahoj\nsvěte" })).toMatchObject({ ok: true, value: { action: "type" } });
   expect(sent.filter(item => item.method.startsWith("Input.")).map(item => item.method === "Input.insertText" ? item.params!.text : `${String(item.params!.type)} ${String(item.params!.key)}`))
@@ -339,10 +370,12 @@ it("types at the focus, presses shortcuts, fills a field and scrolls, all as tru
   expect(JSON.stringify(await log.read())).not.toContain("Secret draft");
 });
 
-it("runs a batch of trusted steps in one session and stops on the first failing step", async () => {
-  const top = page('<button data-box="10,20,100,40">Open</button><div role="textbox" data-box="10,80,200,30"><input data-box="10,80,200,30" value="old"></div>');
+it("runs a batch of trusted steps in one session and stops on the first failing step", async () =>
+{
+  const top = page("<button data-box=\"10,20,100,40\">Open</button><div role=\"textbox\" data-box=\"10,80,200,30\"><input data-box=\"10,80,200,30\" value=\"old\"></div>");
   const { call, refs } = await setupDispatch({ 0: top });
-  onCommand = (method, params) => {
+  onCommand = (method, params) =>
+  {
     if (method === "Input.dispatchMouseEvent" && params?.type === "mouseMoved")
       top.trustedMove(params.x as number, params.y as number);
     return {};
@@ -355,7 +388,7 @@ it("runs a batch of trusted steps in one session and stops on the first failing 
     { action: "fill", ref: box.ref, text: "fresh" },
     { action: "press", key: "Tab", repeat: 2 },
   ] })).toMatchObject({ ok: true, value: { action: "steps", count: 4, results: [
-    { action: "click", target: 'button "Open"' },
+    { action: "click", target: "button \"Open\"" },
     { action: "wait", ms: 5 },
     { action: "fill", frameId: 0 },
     { action: "press" },
@@ -387,12 +420,14 @@ it.each([
   [{ tabId: 7, steps: [] }, "non-empty array"],
   [{ tabId: 7, steps: [{ action: "press", key: "Escape" }], action: "press" }, "either steps or a single action"],
   [{ tabId: 7, steps: [{ action: "wait", ms: 6000 }, { action: "wait", ms: 5000 }] }, "Total wait time"],
-])("refuses page.input arguments %j", async (args, message) => {
+])("refuses page.input arguments %j", async (args, message) =>
+{
   expect(await trustedPageTools[0].run(args)).toMatchObject({ ok: false, code: "tool_args_invalid", message: expect.stringContaining(message) as unknown });
   expect(chrome.debugger.attach).not.toHaveBeenCalled();
 });
 
-it("keeps the trusted tools behind their own switch and the site grant", async () => {
+it("keeps the trusted tools behind their own switch and the site grant", async () =>
+{
   data.enabledTools = pageTools.map(tool => tool.id);
   const dispatch = createDispatcher(new ProfileState(chrome.storage.local), new RequestLog(chrome.storage.local), [...pageTools, ...trustedPageTools], chrome.permissions, chrome.action, "0.7.0");
   const call = (tool: string) => dispatch({ id: "test", protocolVersion, op: "call", caller: "tester", tool, args: { tabId: 7, action: "press", key: "Escape" } });
@@ -408,18 +443,21 @@ const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x4a, 0x46, 0xff, 
 const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
   0x00, 0x00, 0x01, 0x90, 0x00, 0x00, 0x00, 0xc8]).toString("base64");
 
-it("reads the pixel size of a JPEG and a PNG from their headers", () => {
+it("reads the pixel size of a JPEG and a PNG from their headers", () =>
+{
   expect(jpegSize(jpeg)).toEqual({ width: 2560, height: 1440 });
   expect(jpegSize(Buffer.from("not a jpeg").toString("base64"))).toBeNull();
   expect(pngSize(png)).toEqual({ width: 400, height: 200 });
   expect(pngSize(Buffer.from("not a png").toString("base64"))).toBeNull();
 });
 
-it("sends pointer input straight to a cross-origin frame's own debugger target, and clicks a point of the visible page", async () => {
-  const top = page('<iframe data-box="0,0,800,600"></iframe>');
-  const frame = page('<button data-box="40,30,20,20">Mode</button>', "https://editor.example/doc");
+it("sends pointer input straight to a cross-origin frame's own debugger target, and clicks a point of the visible page", async () =>
+{
+  const top = page("<iframe data-box=\"0,0,800,600\"></iframe>");
+  const frame = page("<button data-box=\"40,30,20,20\">Mode</button>", "https://editor.example/doc");
   const { call, refs } = await setupDispatch({ 0: top, 1: frame });
-  onCommand = (method, params) => {
+  onCommand = (method, params) =>
+  {
     if (method === "Target.setAutoAttach" && !sent.at(-1)!.sessionId)
       debuggerSessions.event({ tabId: 7 }, "Target.attachedToTarget", { sessionId: "S1", targetInfo: { targetId: "T1", type: "iframe", url: "https://editor.example/doc" } });
     if (method === "Input.dispatchMouseEvent" && params?.type === "mouseMoved")
@@ -429,13 +467,13 @@ it("sends pointer input straight to a cross-origin frame's own debugger target, 
   };
   const mode = refs.find(element => element.name === "Mode")!;
   expect(await call("page.input", { tabId: 7, ref: mode.ref, action: "click" })).toMatchObject({ ok: true,
-    value: { frameId: 1, route: "frame", target: 'button "Mode"', point: { x: 400, y: 300 } } });
+    value: { frameId: 1, route: "frame", target: "button \"Mode\"", point: { x: 400, y: 300 } } });
   const mouse = sent.filter(item => item.method === "Input.dispatchMouseEvent");
   expect(mouse.map(item => [item.params!.type, item.params!.x, item.params!.y, item.sessionId])).toEqual([
     ["mouseMoved", 51, 40, "S1"], ["mouseMoved", 50, 40, "S1"], ["mousePressed", 50, 40, "S1"], ["mouseReleased", 50, 40, "S1"]]);
   sent = [];
   expect(await call("page.input", { tabId: 7, action: "click", at: { x: 400, y: 300 } })).toMatchObject({ ok: true,
-    value: { frameId: 1, route: "frame", target: 'button "Mode"', point: { x: 400, y: 300 } } });
+    value: { frameId: 1, route: "frame", target: "button \"Mode\"", point: { x: 400, y: 300 } } });
   expect(sent.filter(item => item.params?.type === "mousePressed").map(item => [item.params!.x, item.params!.y, item.sessionId])).toEqual([[50, 40, "S1"]]);
   debuggerSessions.event({ tabId: 7 }, "Target.detachedFromTarget", { sessionId: "S1" });
   sent = [];
@@ -444,7 +482,8 @@ it("sends pointer input straight to a cross-origin frame's own debugger target, 
   expect(await call("page.input", { tabId: 7, action: "click", at: { x: 1200, y: 10 } })).toMatchObject({ code: "tab_not_ready", message: expect.stringContaining("outside the visible page") as unknown });
 });
 
-it("captures an approved page through the debugger into a sensitive value and discards it when the page changed", async () => {
+it("captures an approved page through the debugger into a sensitive value and discards it when the page changed", async () =>
+{
   const capture = trustedPageTools.find(tool => tool.id === "page.capture")!;
   expect(capture.sensitive).toBe(true);
   permitted.add(hostPattern("https://support.example"));
@@ -472,11 +511,13 @@ it("captures an approved page through the debugger into a sensitive value and di
   expect(await capture.run({ tabId: 7, clip: { x: -1, y: 0, width: 10, height: 10 } })).toMatchObject({ code: "tool_args_invalid" });
 });
 
-it("reports a hidden tab, and activate brings the tab to the front before acting", async () => {
-  const top = page('<button data-box="10,20,100,40">Review</button>');
+it("reports a hidden tab, and activate brings the tab to the front before acting", async () =>
+{
+  const top = page("<button data-box=\"10,20,100,40\">Review</button>");
   Object.defineProperty(top.document, "visibilityState", { value: "hidden" });
   const { call, refs } = await setupDispatch({ 0: top });
-  onCommand = (method, params) => {
+  onCommand = (method, params) =>
+  {
     if (method === "Input.dispatchMouseEvent" && params?.type === "mouseMoved")
       top.trustedMove(params.x as number, params.y as number);
     return {};
@@ -490,7 +531,8 @@ it("reports a hidden tab, and activate brings the tab to the front before acting
   expect(await call("page.input", { tabId: 7, action: "press", key: "Escape", activate: "yes" })).toMatchObject({ code: "tool_args_invalid" });
 });
 
-it("treats visibility as the element's own computed value and sees through display:contents portal wrappers", () => {
+it("treats visibility as the element's own computed value and sees through display:contents portal wrappers", () =>
+{
   const p = page(`<div style="visibility:hidden" data-box="0,0,300,300"><div role="menu" style="visibility:visible" data-box="10,10,100,90">
     <div role="menuitemradio" data-box="10,10,100,30">Off</div><div role="menuitemradio" data-box="10,40,100,30">Just Mine</div></div>
     <button data-box="200,10,50,20">Inherited hidden</button></div><div id="portal" style="display:contents"><button data-box="0,400,80,20">In portal</button></div>`);
@@ -499,8 +541,9 @@ it("treats visibility as the element's own computed value and sees through displ
   expect(p.execute({ operation: "read", origins: ["https://support.example"], generation: "", limit: 100, locator: { selector: "#portal" } })).toMatchObject({ ok: true, content: "In portal" });
 });
 
-it("locates the element drawn at a point even when it is hidden from assistive technology", () => {
-  const p = page('<div aria-hidden="true" data-box="0,0,400,300"><span data-box="20,20,200,20">Paragraph text</span></div>');
-  expect(p.execute(locate({ at: { x: 30, y: 25 } }))).toMatchObject({ ok: true, point: { x: 30, y: 25 }, target: 'span "Paragraph text"' });
+it("locates the element drawn at a point even when it is hidden from assistive technology", () =>
+{
+  const p = page("<div aria-hidden=\"true\" data-box=\"0,0,400,300\"><span data-box=\"20,20,200,20\">Paragraph text</span></div>");
+  expect(p.execute(locate({ at: { x: 30, y: 25 } }))).toMatchObject({ ok: true, point: { x: 30, y: 25 }, target: "span \"Paragraph text\"" });
   expect(p.execute(locate({ at: { x: 900, y: 700 } }))).toMatchObject({ code: "tab_not_ready", message: expect.stringContaining("Nothing is drawn") as unknown });
 });

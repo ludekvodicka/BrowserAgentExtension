@@ -17,7 +17,8 @@ class DebuggerCommandError extends Error {}
 
 // One debugger session per tab, kept for a short burst of calls and then detached, so Chrome's
 // "started debugging this browser" bar shows only while an agent works.
-export class DebuggerSessions {
+export class DebuggerSessions
+{
   private api: () => Debugger;
   private storage: () => Pick<typeof chrome.storage.session, "get" | "set">;
   private timing: Timing;
@@ -26,7 +27,8 @@ export class DebuggerSessions {
   private children: Map<number, Map<string, ChildTarget>>;
   private idleUntil: Map<number, number>;
 
-  constructor(api: () => Debugger, storage: () => Pick<typeof chrome.storage.session, "get" | "set">, timing: Partial<Timing> = {}) {
+  constructor(api: () => Debugger, storage: () => Pick<typeof chrome.storage.session, "get" | "set">, timing: Partial<Timing> = {})
+  {
     this.api = api;
     this.storage = storage;
     this.timing = { idleMs: 15_000, settleMs: 300, pollMs: 100, stoppedMs: 600_000, ...timing };
@@ -36,27 +38,34 @@ export class DebuggerSessions {
     this.idleUntil = new Map();
   }
 
-  state(): DebuggerState {
+  state(): DebuggerState
+  {
     const busy = [...this.attached.keys()].some(tabId => !this.idleUntil.has(tabId));
     return { tabs: this.attached.size, idleUntil: this.attached.size && !busy ? Math.max(...this.idleUntil.values()) : null };
   }
 
-  async run<T>(tabId: number, work: (send: Send, targets: () => ChildTarget[]) => Promise<T>): Promise<T | ToolFailure> {
+  async run<T>(tabId: number, work: (send: Send, targets: () => ChildTarget[]) => Promise<T>): Promise<T | ToolFailure>
+  {
     const { [stoppedKey(tabId)]: stoppedAt } = await this.storage().get(stoppedKey(tabId));
     if (typeof stoppedAt === "number" && Date.now() - stoppedAt < this.timing.stoppedMs)
       return { ok: false, code: "tool_denied", message: `The user stopped the debugger on this tab at ${new Date(stoppedAt).toISOString()}. Ask the user before you use trusted input or capture on it again; it is refused for 10 minutes.` };
     const debuggee = { tabId };
     const fresh = !this.attached.has(tabId);
     clearTimeout(this.attached.get(tabId));
-    if (fresh) {
-      try {
+    if (fresh)
+    {
+      try
+      {
         // A restarted service worker forgets a session that Chrome still holds for this extension; detach it first.
-        await this.api().attach(debuggee, "1.3").catch(async error => {
+        await this.api().attach(debuggee, "1.3").catch(async error =>
+        {
           if (!/already attached/i.test(message(error)) || !await this.api().detach(debuggee).then(() => true, () => false))
             throw error;
           await this.api().attach(debuggee, "1.3");
         });
-      } catch (error) {
+      }
+      catch (error)
+      {
         const text = message(error);
         if (/no tab with/i.test(text))
           return { ok: false, code: "tab_missing", message: "The requested tab is closed. Use page.tabs again." };
@@ -70,21 +79,29 @@ export class DebuggerSessions {
     this.detachReasons.delete(tabId);
     if (fresh)
       this.children.set(tabId, new Map());
-    const send: Send = async (method, params, sessionId) => {
-      try {
+    const send: Send = async (method, params, sessionId) =>
+    {
+      try
+      {
         return await this.api().sendCommand(sessionId ? { tabId, sessionId } : debuggee, method, params);
-      } catch (error) {
+      }
+      catch (error)
+      {
         throw new DebuggerCommandError(`${method}: ${message(error)}`);
       }
     };
-    try {
-      if (fresh) {
+    try
+    {
+      if (fresh)
+      {
         // Each cross-origin frame is its own target; input sent to it needs no routing through the page.
         await send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }).catch(() => {});
         await this.settle(send);
       }
       return await work(send, () => [...this.children.get(tabId)?.values() ?? []]);
-    } catch (error) {
+    }
+    catch (error)
+    {
       if (!(error instanceof DebuggerCommandError))
         throw error;
       const reason = this.detachReasons.get(tabId);
@@ -93,8 +110,11 @@ export class DebuggerSessions {
       if (reason === "canceled_by_user")
         return { ok: false, code: "tool_denied", message: "The user stopped the debugger during the operation. Ask the user before you retry." };
       return { ok: false, code: "tab_not_ready", message: `The debugger command failed (${error.message}). Inspect the page before retrying.` };
-    } finally {
-      if (this.attached.has(tabId)) {
+    }
+    finally
+    {
+      if (this.attached.has(tabId))
+      {
         this.attached.set(tabId, setTimeout(() => void this.detach(tabId), this.timing.idleMs));
         this.idleUntil.set(tabId, Date.now() + this.timing.idleMs);
       }
@@ -102,11 +122,13 @@ export class DebuggerSessions {
   }
 
   // The bar that attaching shows can resize the page; coordinates are measured after it settles.
-  private async settle(send: Send): Promise<void> {
+  private async settle(send: Send): Promise<void>
+  {
     const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
     await wait(this.timing.settleMs);
     let previous = "";
-    for (let attempt = 0; attempt < 12; attempt++) {
+    for (let attempt = 0; attempt < 12; attempt++)
+    {
       const viewport = (await send("Page.getLayoutMetrics") as Metrics).cssLayoutViewport;
       const size = `${viewport?.clientWidth}x${viewport?.clientHeight}`;
       if (size === previous)
@@ -117,17 +139,20 @@ export class DebuggerSessions {
   }
 
   // chrome.debugger.onEvent: keeps the child targets of each attached tab, also of nested frames.
-  event(source: chrome.debugger.DebuggerSession, method: string, params?: unknown): void {
+  event(source: chrome.debugger.DebuggerSession, method: string, params?: unknown): void
+  {
     const tabId = source.tabId;
     const children = tabId === undefined ? undefined : this.children.get(tabId);
     if (!children || typeof params !== "object" || params === null)
       return;
     const event = params as { sessionId?: string; targetInfo?: TargetInfo };
-    if (method === "Target.attachedToTarget" && event.sessionId && event.targetInfo) {
+    if (method === "Target.attachedToTarget" && event.sessionId && event.targetInfo)
+    {
       children.set(event.sessionId, { sessionId: event.sessionId, ...event.targetInfo });
       void this.api().sendCommand({ tabId, sessionId: event.sessionId }, "Target.setAutoAttach",
         { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }).catch(() => {});
-    } else if (method === "Target.detachedFromTarget" && event.sessionId)
+    }
+    else if (method === "Target.detachedFromTarget" && event.sessionId)
       children.delete(event.sessionId);
     else if (method === "Target.targetInfoChanged" && event.targetInfo)
       for (const child of children.values())
@@ -135,7 +160,8 @@ export class DebuggerSessions {
           child.url = event.targetInfo.url;
   }
 
-  async detach(tabId: number): Promise<void> {
+  async detach(tabId: number): Promise<void>
+  {
     clearTimeout(this.attached.get(tabId));
     this.children.delete(tabId);
     this.idleUntil.delete(tabId);
@@ -145,7 +171,8 @@ export class DebuggerSessions {
   }
 
   // chrome.debugger.onDetach: the tab closed, the user pressed Cancel on Chrome's bar, or DevTools took over.
-  detached(source: chrome.debugger.DebuggerSession, reason: string): void {
+  detached(source: chrome.debugger.DebuggerSession, reason: string): void
+  {
     if (source.tabId === undefined)
       return;
     if (source.sessionId)
@@ -159,7 +186,8 @@ export class DebuggerSessions {
       void this.storage().set({ [stoppedKey(source.tabId)]: Date.now() }).catch(() => {});
   }
 
-  forget(tabId: number): void {
+  forget(tabId: number): void
+  {
     clearTimeout(this.attached.get(tabId));
     this.attached.delete(tabId);
     this.children.delete(tabId);

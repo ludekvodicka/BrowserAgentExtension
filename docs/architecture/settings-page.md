@@ -35,14 +35,17 @@ decisions on 2026-11-27:
 **Settings page** (`extension/options.html`, `extension/src/options.ts`):
 
 - Sidebar generated from the registry data `sections` and `groups`: **Profile and access**, one entry
-  per tool group with `enabled/total` and a badge with the group panel's pending rows, then
-  **Activity log** with the number of refusals. Below 720 px the sidebar becomes a `<select>`.
+  per tool group with `on/total` of the switch cards (a card counts only when all its tools are on)
+  or of the tool rows, and a badge with the group panel's pending rows, then **Activity log** with the
+  number of refusals. Below 720 px the sidebar becomes a `<select>`.
 - One section per hash: `#profile`, `#<section>-<group>` (`sectionId`, for example `#page-control`,
   `#debug-console`, `#appdata-slack`) and `#log`; an unknown hash shows `#profile`. Back, forward and
   bookmarks work.
-- A group section renders its panel's `settings` view, then one card per `ToolGroup.switches` entry
-  (title, note, its tools as chips, and the line `status.switches[switchKey]` gives, if any), or one row
-  per tool with its hosts.
+- A group section renders its panel's `settings` view, then, for every group with a tool, an
+  **Allow all of <group>** card (`data-all`) that grants every unit of the group with one site prompt
+  for the union of their hosts, then one card per `ToolGroup.switches` entry (title, note, its tools
+  as chips, and the line `status.switches[switchKey]` gives, if any), or one row per tool with its
+  hosts. A change to any of them redraws every checkbox and count.
 - Page control: one site table with status pills, the pending row first with **Deny** and
   **Approve**, **Remove** for every other row, a text filter, and **+ Add** for a typed origin.
 - Activity log: filters by tool, caller and result (All, OK, Refused), newest first, updated from
@@ -53,6 +56,30 @@ open settings tab through `chrome.runtime.getContexts` and switches its hash and
 a new tab. `openApproval(section)` in `extension/src/tools/page/siteAccess.ts` tries
 `chrome.action.openPopup()` first and calls `openSettings` when the browser refuses; page tools pass
 `page-control`, debug tools `debug-console`. The former `approval.html` page is removed.
+
+## Group approval (grant units)
+
+Decision (2026-12-02): the user approves tools by whole groups; single tools stay as exceptions.
+
+Reason: a tool that a new version added to a switch stayed off, so Page control showed "10/11" and a
+partial switch although the user had turned on all three switches.
+
+- **A grant unit** (`grantUnits` in `extension/src/grants.ts`) is one `ToolGroup.switches` entry
+  (key `switchKey`, for example `page-control-trusted`), else the whole group (key `sectionId`, for
+  example `appdata-gmail`).
+- **Storage:** `grantedUnits` in `chrome.storage.local` beside `enabledTools`; `ProfileState.setGrants`
+  writes both in one `set`. The dispatcher and `PageScripts` still read only `enabledTools`.
+- **`Grants.setUnitsEnabled(keys, on)`** adds or removes the units and all their tools. Turning one tool
+  off (`setEnabled`) drops every unit that holds it; turning on the last missing tool of a unit grants
+  the unit again.
+- **`Grants.sync()`** runs in the background at start and after `permissions.onAdded`: it enables
+  every tool of a granted unit whose sites are permitted, so tools a later version adds follow the
+  user's group choice. A tool whose new site is not permitted stays off until the user turns the group
+  on again (a site prompt needs a click).
+- **Migration:** a profile without `grantedUnits` gets, at the first `sync`, every unit whose tools are
+  all enabled. A unit that was partly on (such as the "10/11" case) needs one click on its switch.
+- **Allow all includes `sensitive` tools** (Slack session cookies). Their values still go only into
+  the `--out` file.
 
 ## Background messages
 
@@ -88,5 +115,6 @@ extension gets no answer.
 | Shared page data and connection rendering | `extension/src/pageData.ts` |
 | Sender check, opening the settings page | `extension/src/extensionPages.ts` |
 | Panels with `waiting` and `settings` views | `extension/src/siteAccessPanel.ts`, `extension/src/debugAccessPanel.ts` |
+| Grant units, group approval and sync | `extension/src/grants.ts`, `extension/src/profileState.ts`, `extension/tests/grants.test.ts` |
 | Live facts and switch lines | `statusSources` in `extension/src/tools/toolRegistry.ts`, `pageStatus` in `extension/src/tools/page/pageStatus.ts`, `DebuggerSessions.state()` |
 | Tests | `extension/tests/popup.test.ts`, `extension/tests/options.test.ts`, `extension/tests/extensionPages.test.ts` |

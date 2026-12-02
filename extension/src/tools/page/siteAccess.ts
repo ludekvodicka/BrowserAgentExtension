@@ -4,38 +4,49 @@ import { openSettings } from "../../extensionPages.ts";
 export type SiteRequest = { origin: string; id: string; caller: string; requestedAt: number; expiresAt: number;
   status: "pending_approval" | "approved" | "denied" | "expired"; approving?: boolean };
 
-export class SiteCapacityError extends Error {
-  constructor() {
+export class SiteCapacityError extends Error
+{
+  constructor()
+  {
     super("Remove old requests or granted sites in Page control before adding more (100-site limit).");
   }
 }
 
-export function webOrigin(value: unknown): string | null {
+export function webOrigin(value: unknown): string | null
+{
   if (typeof value !== "string")
     return null;
-  try {
+  try
+  {
     const url = new URL(value);
     return (url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password ? url.origin : null;
-  } catch {
+  }
+  catch
+  {
     return null;
   }
 }
 
 // Chrome host patterns do not distinguish ports; the stored origin gate does.
-export const hostPattern = (origin: string) => {
+export const hostPattern = (origin: string) =>
+{
   const url = new URL(origin);
   return `${url.protocol}//${url.hostname}/*`;
 };
 
-export class SiteAccess {
+export class SiteAccess
+{
   private queue: Promise<unknown>;
 
-  constructor() {
+  constructor()
+  {
     this.queue = Promise.resolve();
   }
 
-  private change<T>(update: (sites: SiteRequest[]) => T | Promise<T>): Promise<T> {
-    const result = this.queue.then(async () => {
+  private change<T>(update: (sites: SiteRequest[]) => T | Promise<T>): Promise<T>
+  {
+    const result = this.queue.then(async () =>
+    {
       const sites = await this.read();
       const value = await update(sites);
       await chrome.storage.local.set({ pageSites: sites });
@@ -46,13 +57,15 @@ export class SiteAccess {
     return result;
   }
 
-  async read(): Promise<SiteRequest[]> {
+  async read(): Promise<SiteRequest[]>
+  {
     const { pageSites } = await chrome.storage.local.get("pageSites");
     return (Array.isArray(pageSites) ? pageSites as SiteRequest[] : []).map(site =>
       site.status === "pending_approval" && site.expiresAt <= Date.now() ? { ...site, status: "expired", approving: false } : site);
   }
 
-  async allowed(): Promise<string[]> {
+  async allowed(): Promise<string[]>
+  {
     const sites = await this.read();
     const allowed: string[] = [];
     for (const site of sites)
@@ -61,15 +74,18 @@ export class SiteAccess {
     return allowed;
   }
 
-  async check(origin: string): Promise<ToolFailure | void> {
+  async check(origin: string): Promise<ToolFailure | void>
+  {
     if (!(await this.read()).some(site => site.origin === origin && site.status === "approved"))
       return { ok: false, code: "permission_missing", message: `Page control has no grant for ${origin}. Use page.requestAccess with this URL and wait for the user to approve.` };
     if (!await chrome.permissions.contains({ origins: [hostPattern(origin)] }))
       return { ok: false, code: "permission_missing", message: `Browser permission for ${origin} is missing. Approve the site again in Page control.` };
   }
 
-  request(origin: string, caller: string, retry: boolean): Promise<SiteRequest> {
-    return this.change(async sites => {
+  request(origin: string, caller: string, retry: boolean): Promise<SiteRequest>
+  {
+    return this.change(async sites =>
+    {
       const existing = sites.find(site => site.origin === origin);
       if (existing && (existing.status === "pending_approval" || existing.status === "approved" && !await this.check(origin)
         || !retry && (existing.status === "denied" || existing.status === "expired")))
@@ -77,7 +93,8 @@ export class SiteAccess {
       const request: SiteRequest = { origin, caller, id: crypto.randomUUID(), requestedAt: Date.now(), expiresAt: Date.now() + 600_000, status: "pending_approval" };
       if (existing)
         sites.splice(sites.indexOf(existing), 1, request);
-      else {
+      else
+      {
         if (sites.length >= 100)
           throw new SiteCapacityError();
         sites.push(request);
@@ -86,17 +103,21 @@ export class SiteAccess {
     });
   }
 
-  beginApproval(origin: string, id: string | null): Promise<void> {
-    return this.change(sites => {
+  beginApproval(origin: string, id: string | null): Promise<void>
+  {
+    return this.change(sites =>
+    {
       let site = sites.find(item => item.origin === origin);
       if (id !== null && (!site || site.id !== id || site.status !== "pending_approval"))
         throw new Error("This request expired or was replaced. Reopen Page control.");
-      if (id === null) {
+      if (id === null)
+      {
         site = { origin, id: crypto.randomUUID(), caller: "user", requestedAt: Date.now(), expiresAt: Date.now() + 600_000, status: "pending_approval" };
         const index = sites.findIndex(item => item.origin === origin);
         if (index >= 0)
           sites.splice(index, 1, site);
-        else {
+        else
+        {
           if (sites.length >= 100)
             throw new SiteCapacityError();
           sites.push(site);
@@ -106,35 +127,44 @@ export class SiteAccess {
     }).then(() => this.completeApprovals());
   }
 
-  completeApprovals(): Promise<void> {
-    return this.change(async sites => {
+  completeApprovals(): Promise<void>
+  {
+    return this.change(async sites =>
+    {
       for (const site of sites)
-        if (site.status === "pending_approval" && site.approving && await chrome.permissions.contains({ origins: [hostPattern(site.origin)] })) {
+        if (site.status === "pending_approval" && site.approving && await chrome.permissions.contains({ origins: [hostPattern(site.origin)] }))
+        {
           site.status = "approved";
           site.approving = false;
         }
     });
   }
 
-  deny(origin: string, id: string): Promise<void> {
-    return this.change(sites => {
+  deny(origin: string, id: string): Promise<void>
+  {
+    return this.change(sites =>
+    {
       const site = sites.find(item => item.origin === origin && item.id === id);
-      if (site?.status === "pending_approval") {
+      if (site?.status === "pending_approval")
+      {
         site.status = "denied";
         site.approving = false;
       }
     });
   }
 
-  remove(origin: string): Promise<void> {
-    return this.change(sites => {
+  remove(origin: string): Promise<void>
+  {
+    return this.change(sites =>
+    {
       const index = sites.findIndex(item => item.origin === origin);
       if (index >= 0)
         sites.splice(index, 1);
     });
   }
 
-  async badge(sites?: SiteRequest[]): Promise<void> {
+  async badge(sites?: SiteRequest[]): Promise<void>
+  {
     const pending = (sites ?? await this.read()).some(site => site.status === "pending_approval");
     if (pending)
       await chrome.action.setBadgeText({ text: "?" });
@@ -146,10 +176,14 @@ export class SiteAccess {
 export const siteAccess = new SiteAccess();
 
 // section is the settings page section of the request, shown when the browser cannot open the popup by itself.
-export async function openApproval(section: string): Promise<void> {
-  try {
+export async function openApproval(section: string): Promise<void>
+{
+  try
+  {
     await chrome.action.openPopup();
-  } catch {
+  }
+  catch
+  {
     await openSettings(section);
   }
 }

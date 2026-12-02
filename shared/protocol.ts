@@ -29,11 +29,13 @@ export type PipeResponse = { ok: true; profile: ProfileInfo; value?: unknown; fi
 export type RelayRequest = { id: string } & PipeRequest;
 export type RelayResponse = { id: string } & PipeResponse;
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown>
+{
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function isProfile(value: unknown): value is ProfileInfo {
+export function isProfile(value: unknown): value is ProfileInfo
+{
   return isRecord(value) && typeof value.instanceId === "string"
     && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.instanceId)
     && (value.label === null || typeof value.label === "string") && typeof value.agentAccess === "boolean"
@@ -44,7 +46,8 @@ export function isProfile(value: unknown): value is ProfileInfo {
       && typeof tool.sensitive === "boolean" && typeof tool.enabled === "boolean");
 }
 
-export function isRequest(value: unknown): value is PipeRequest {
+export function isRequest(value: unknown): value is PipeRequest
+{
   if (!isRecord(value) || !Number.isInteger(value.protocolVersion))
     return false;
   if (value.op === "describe")
@@ -56,26 +59,31 @@ export function isRequest(value: unknown): value is PipeRequest {
   else return false;
 }
 
-export function isToolFile(value: unknown): value is ToolFile {
+export function isToolFile(value: unknown): value is ToolFile
+{
   return isRecord(value) && typeof value.name === "string" && value.name.length > 0 && value.name.length <= 255
     && typeof value.data === "string" && /^[A-Za-z0-9+/]*={0,2}$/.test(value.data);
 }
 
-export function isFileChunk(value: unknown): value is FileChunkMessage {
+export function isFileChunk(value: unknown): value is FileChunkMessage
+{
   return isRecord(value) && value.type === "fileChunk" && typeof value.id === "string" && Number.isInteger(value.index)
     && typeof value.name === "string" && typeof value.data === "string";
 }
 
-export function isResponseFile(value: unknown): value is ResponseFile {
+export function isResponseFile(value: unknown): value is ResponseFile
+{
   return isRecord(value) && typeof value.data === "string" && /^[A-Za-z0-9+/]*={0,2}$/.test(value.data);
 }
 
-export function isResponseChunk(value: unknown): value is ResponseChunkMessage {
+export function isResponseChunk(value: unknown): value is ResponseChunkMessage
+{
   return isRecord(value) && value.type === "responseChunk" && typeof value.id === "string"
     && Number.isInteger(value.index) && (value.index as number) >= 0 && typeof value.data === "string";
 }
 
-export function base64ByteLength(data: string): number {
+export function base64ByteLength(data: string): number
+{
   if (!data.length)
     return 0;
   const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
@@ -86,7 +94,8 @@ const errorCodes: readonly ErrorCode[] = ["access_off", "tool_unknown", "tool_de
   "protocol_mismatch", "extension_disconnected", "extension_timeout", "extension_error", "profile_not_found",
   "profile_ambiguous", "no_profiles", "output_required", "tab_missing", "tab_not_ready", "tool_args_invalid", "result_too_large"];
 
-export function isResponse(value: unknown): value is PipeResponse {
+export function isResponse(value: unknown): value is PipeResponse
+{
   if (!isRecord(value))
     return false;
   if (value.ok === true)

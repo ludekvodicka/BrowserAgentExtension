@@ -14,7 +14,8 @@ const imageExtensions: Record<string, "image/jpeg" | "image/png"> = { ".jpg": "i
 type CallOptions = { out?: string; args?: Record<string, unknown>; caller: string; filePaths: string[] };
 type CliResult = { exitCode: number; output: unknown };
 
-function parseCallOptions(selector: string | undefined, toolId: string | undefined, options: string[]): CallOptions | CliResult {
+function parseCallOptions(selector: string | undefined, toolId: string | undefined, options: string[]): CallOptions | CliResult
+{
   if (!selector || !toolId || options.length % 2)
     return { exitCode: 2, output: { ok: false, code: "usage", message: usage } };
   let out: string | undefined;
@@ -22,7 +23,8 @@ function parseCallOptions(selector: string | undefined, toolId: string | undefin
   let caller = "cli";
   const filePaths: string[] = [];
   const seen = new Set<string>();
-  for (let i = 0; i < options.length; i += 2) {
+  for (let i = 0; i < options.length; i += 2)
+  {
     const flag = options[i];
     const value = options[i + 1];
     if (!value || value.startsWith("--") || seen.has(flag) && flag !== "--file")
@@ -34,24 +36,33 @@ function parseCallOptions(selector: string | undefined, toolId: string | undefin
       out = value;
     else if (flag === "--caller")
       caller = value;
-    else if (flag === "--args") {
-      try {
+    else if (flag === "--args")
+    {
+      try
+      {
         const parsed: unknown = JSON.parse(value);
         if (!isRecord(parsed))
           return { exitCode: 2, output: { ok: false, code: "usage", message: usage } };
         args = parsed;
-      } catch {
+      }
+      catch
+      {
         return { exitCode: 2, output: { ok: false, code: "usage", message: usage } };
       }
-    } else return { exitCode: 2, output: { ok: false, code: "usage", message: usage } };
+    }
+    else return { exitCode: 2, output: { ok: false, code: "usage", message: usage } };
   }
   if (caller.length > 128 || toolId.length > 128 || filePaths.length > 20)
     return { exitCode: 2, output: { ok: false, code: "usage", message: usage } };
-  const sizes = filePaths.map(path => {
-    try {
+  const sizes = filePaths.map(path =>
+  {
+    try
+    {
       const stat = statSync(path);
       return stat.isFile() ? stat.size : null;
-    } catch {
+    }
+    catch
+    {
       return null;
     }
   });
@@ -64,20 +75,23 @@ function parseCallOptions(selector: string | undefined, toolId: string | undefin
 }
 
 function writeCallOutput(out: string, summary: ReturnType<typeof summarizeProfile>,
-  response: { value?: unknown; file?: { data: string } }): CliResult {
+  response: { value?: unknown; file?: { data: string } }): CliResult
+  {
   const path = resolve(out);
-  if (response.file !== undefined) {
+  if (response.file !== undefined)
+  {
     writeFileSync(path, Buffer.from(response.file.data, "base64"), { mode: 0o600 });
     return { exitCode: 0, output: { ok: true, profile: summary, wrote: path, value: response.value } };
   }
   const expectedMime = imageExtensions[extname(path).toLowerCase()];
-  if (expectedMime && isRecord(response.value) && typeof response.value.dataUrl === "string") {
+  if (expectedMime && isRecord(response.value) && typeof response.value.dataUrl === "string")
+  {
     const match = /^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(response.value.dataUrl);
     if (!match)
       return { exitCode: 3, output: { ok: false, code: "extension_error", message: "The tool returned an unreadable image data URL." } };
     if (match[1] !== expectedMime)
       return { exitCode: 3, output: { ok: false, code: "tool_args_invalid",
-        message: `The capture returned ${match[1]}, but --out ends with ${extname(path).toLowerCase()}. Pass format:${match[1] === "image/png" ? '"jpeg"' : '"png"'} or use a matching file extension.` } };
+        message: `The capture returned ${match[1]}, but --out ends with ${extname(path).toLowerCase()}. Pass format:${match[1] === "image/png" ? "\"jpeg\"" : "\"png\""} or use a matching file extension.` } };
     writeFileSync(path, Buffer.from(match[2], "base64"), { mode: 0o600 });
     const metadata = Object.fromEntries(Object.entries(response.value).filter(([key]) => key !== "dataUrl"));
     return { exitCode: 0, output: { ok: true, profile: summary, wrote: path, value: metadata } };
@@ -86,23 +100,28 @@ function writeCallOutput(out: string, summary: ReturnType<typeof summarizeProfil
   return { exitCode: 0, output: { ok: true, profile: summary, wrote: path } };
 }
 
-export async function runCli(argv: string[]): Promise<CliResult> {
+export async function runCli(argv: string[]): Promise<CliResult>
+{
   const [command, selector, toolId, ...options] = argv;
   if ((command === "register" || command === "list") && argv.length !== 1)
     return { exitCode: 2, output: { ok: false, code: "usage", message: usage } };
   let callOptions: CallOptions | undefined;
-  if (command === "call") {
+  if (command === "call")
+  {
     const parsed = parseCallOptions(selector, toolId, options);
     if ("exitCode" in parsed)
       return parsed;
     callOptions = parsed;
-  } else if (command !== "register" && command !== "list")
+  }
+  else if (command !== "register" && command !== "list")
     return { exitCode: 2, output: { ok: false, code: "usage", message: usage } };
-  try {
+  try
+  {
     if (command === "register")
       return { exitCode: 0, output: { ok: true, ...registerHost() } };
     const { profiles, refused } = await discoverProfiles();
-    if (!profiles.length) {
+    if (!profiles.length)
+    {
       const mismatch = refused.find(response => !response.ok && response.code === "protocol_mismatch");
       if (mismatch)
         return { exitCode: 3, output: mismatch };
@@ -114,7 +133,8 @@ export async function runCli(argv: string[]): Promise<CliResult> {
     }
     if (command === "list")
       return { exitCode: 0, output: profiles.map(({ profile }) => profile) };
-    else if (command === "call") {
+    else if (command === "call")
+    {
       const { out, args, caller, filePaths } = callOptions!;
       const selected = resolveProfile(profiles, selector);
       if (!selected.ok)
@@ -133,13 +153,17 @@ export async function runCli(argv: string[]): Promise<CliResult> {
         return { exitCode: 3, output: { ok: false, code: "output_required", message: "This tool now requires --out <file>. Its value was not printed." } };
       const summary = summarizeProfile(response.profile);
       return out ? writeCallOutput(out, summary, response) : { exitCode: 0, output: { ...response, profile: summary } };
-    } else throw new Error("Unknown command.");
-  } catch {
+    }
+    else throw new Error("Unknown command.");
+  }
+  catch
+  {
     return { exitCode: 3, output: { ok: false, code: "extension_error", message: "Operation failed. Check registration, the browser profile and any output directory, then try again." } };
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+{
   const result = await runCli(process.argv.slice(2));
   process.stdout.write(JSON.stringify(result.output) + "\n");
   process.exitCode = result.exitCode;

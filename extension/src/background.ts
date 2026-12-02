@@ -1,7 +1,7 @@
 import { isRecord } from "../../shared/protocol.ts";
 import { NativeConnection } from "./connection.ts";
 import { createDispatcher, describeProfile } from "./dispatcher.ts";
-import { Grants } from "./grants.ts";
+import { grantUnits, Grants } from "./grants.ts";
 import { PageScripts } from "./pageScripts.ts";
 import { ProfileState } from "./profileState.ts";
 import { RequestLog } from "./requestLog.ts";
@@ -21,43 +21,60 @@ const version = chrome.runtime.getManifest().version;
 const describe = async () => describeProfile(await state.read(), tools, version);
 const dispatch = createDispatcher(state, log, tools, chrome.permissions, chrome.action, version);
 const connection = new NativeConnection(chrome.runtime, chrome.alarms, describe, dispatch);
-chrome.runtime.onMessage.addListener((request: unknown, sender, reply) => {
+chrome.runtime.onMessage.addListener((request: unknown, sender, reply) =>
+{
   if (!fromExtensionPage(sender, chrome.runtime) || !isRecord(request))
     return false;
-  if (request.op === "site-access") {
+  if (request.op === "site-access")
+  {
     void siteAccessMessage(request).then(reply).catch(error => reply({ error: error instanceof SiteCapacityError
       ? error.message : "Cannot update site access. The request may have expired; reopen Page control." }));
     return true;
-  } else if (request.op === "debug-access") {
+  }
+  else if (request.op === "debug-access")
+  {
     void debugAccessMessage(request).then(reply).catch(error => reply({ error: error instanceof Error ? error.message : "Cannot update debug access." }));
     return true;
-  } else if (request.op === "page-data") {
+  }
+  else if (request.op === "page-data")
+  {
     const previous = connection.getStatus();
     connection.connect();
     void Promise.all([describe(), log.read(), chrome.action.setBadgeText({ text: "" })])
-      .then(async ([profile, entries]) => { await siteAccess.badge(); await debugAccess.badge(); reply({ profile, sections, groups, log: entries,
-        connection: { ...connection.getStatus(), error: connection.getStatus().error || previous.error } }); })
+      .then(async ([profile, entries]) =>
+      {
+        await siteAccess.badge();
+        await debugAccess.badge();
+        reply({ profile, sections, groups, log: entries,
+          connection: { ...connection.getStatus(), error: connection.getStatus().error || previous.error } });
+      })
       .catch(() => reply({ error: "Cannot read profile settings." }));
     return true;
-  } else if (request.op === "status") {
+  }
+  else if (request.op === "status")
+  {
     void Promise.all(statusSources.map(source => source())).then(parts => reply({ connection: connection.getStatus(),
       facts: parts.flatMap(part => part.facts), switches: Object.fromEntries(parts.flatMap(part => Object.entries(part.switches))) } satisfies StatusData))
       .catch(() => reply({ error: "Cannot read the status." }));
     return true;
-  } else if (request.op === "clear-log") {
+  }
+  else if (request.op === "clear-log")
+  {
     void log.clear().then(() => reply({ ok: true })).catch(() => reply({ error: "Cannot clear the request log." }));
     return true;
-  } else return false;
+  }
+  else return false;
 });
-const grants = new Grants(state, tools, chrome.permissions);
+const grants = new Grants(state, tools, grantUnits(groups, tools), chrome.permissions);
 const pageScripts = new PageScripts(state, tools, chrome.permissions, chrome.scripting);
-chrome.permissions.onAdded.addListener(() => void Promise.all([grants.completePending(), siteAccess.completeApprovals()]).then(() => pageScripts.sync()));
+chrome.permissions.onAdded.addListener(() => void Promise.all([grants.completePending().then(() => grants.sync()), siteAccess.completeApprovals()]).then(() => pageScripts.sync()));
 chrome.permissions.onRemoved.addListener(() => void pageScripts.sync());
-chrome.storage.onChanged.addListener((changes, area) => {
+chrome.storage.onChanged.addListener((changes, area) =>
+{
   if (area === "local" && "enabledTools" in changes)
     void pageScripts.sync();
 });
-void grants.completePending().then(() => pageScripts.sync());
+void grants.completePending().then(() => grants.sync()).then(() => pageScripts.sync());
 void siteAccess.completeApprovals();
 chrome.alarms.onAlarm.addListener(() => void siteAccess.badge().then(() => debugAccess.badge()));
 chrome.tabs.onRemoved.addListener(tabId => { forgetPageTab(tabId); debuggerSessions.forget(tabId); });

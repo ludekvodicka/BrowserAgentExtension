@@ -2,8 +2,10 @@ export type SlackApiPageResult = { kind: "not_signed_in" | "extension_error" }
   | { kind: "response"; status: number; retryAfter?: number; body: Record<string, unknown> & { ok: boolean } };
 
 export async function slackApiPage(teamId: string, method: string,
-  params: Record<string, string | number | boolean>): Promise<SlackApiPageResult> {
-  try {
+  params: Record<string, string | number | boolean>): Promise<SlackApiPageResult>
+  {
+  try
+  {
     if (location.origin !== "https://app.slack.com")
       return { kind: "extension_error" };
     const config = JSON.parse(localStorage.getItem("localConfig_v2") || "{}") as { teams?: Record<string, { token?: unknown }> };
@@ -25,7 +27,9 @@ export async function slackApiPage(teamId: string, method: string,
     const retryAfter = Number(retryHeader);
     return { kind: "response", status: response.status, body: { ...body, ok: body.ok },
       ...(retryHeader?.trim() && Number.isFinite(retryAfter) && retryAfter >= 0 ? { retryAfter } : {}) };
-  } catch {
+  }
+  catch
+  {
     return { kind: "extension_error" };
   }
 }

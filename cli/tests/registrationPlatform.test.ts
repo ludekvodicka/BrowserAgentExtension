@@ -14,9 +14,10 @@ const manifests = [
   `/Users/test/Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts/${hostName}.json`,
 ];
 
-it("lets the built host install itself and adds the extension folder to load", () => {
+it("lets the built host install itself and adds the extension folder to load", () =>
+{
   vi.mocked(existsSync).mockReturnValue(true);
-  vi.mocked(execFileSync).mockReturnValue('{"ok":true,"host":"/installed/browser-agent-host"}\n');
+  vi.mocked(execFileSync).mockReturnValue("{\"ok\":true,\"host\":\"/installed/browser-agent-host\"}\n");
   const result = registerHost("/build/browser-agent-host");
   expect(execFileSync).toHaveBeenCalledWith("/build/browser-agent-host", ["install", "--extension", result.loadUnpacked],
     { encoding: "utf8", windowsHide: true });
@@ -24,13 +25,15 @@ it("lets the built host install itself and adds the extension folder to load", (
   expect(result.loadUnpacked).toMatch(/dist[\\/]extension$/);
 });
 
-it("refuses to register a host that is not built", () => {
+it("refuses to register a host that is not built", () =>
+{
   vi.mocked(existsSync).mockReturnValue(false);
   expect(() => registerHost("/missing")).toThrow("npm run build");
   expect(execFileSync).not.toHaveBeenCalled();
 });
 
-it("finds either macOS browser registration and the Windows registry key", () => {
+it("finds either macOS browser registration and the Windows registry key", () =>
+{
   expect(registrationTargets("win32", "ignored")).toEqual({ registryKey });
   expect(registrationTargets("darwin", home)).toEqual({ hostManifests: manifests });
   vi.mocked(existsSync).mockReturnValue(false);

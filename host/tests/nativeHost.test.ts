@@ -14,7 +14,8 @@ import { endpointDirectory, profileEndpoint } from "../../shared/transport.ts";
 // The host is the Rust binary; these tests drive it as the browser does, through stdin and stdout.
 const cleanups: (() => void)[] = [];
 afterEach(() => cleanups.splice(0).reverse().forEach(cleanup => cleanup()));
-beforeAll(() => {
+beforeAll(() =>
+{
   execFileSync("cargo", ["build", "--release", "--quiet"], { cwd: new URL("..", import.meta.url), stdio: "inherit" });
 }, 300000);
 
@@ -23,20 +24,24 @@ const origin = `chrome-extension://${readExtensionId()}/`;
 const endpointExists = (instanceId: string) =>
   existsSync(endpointDirectory()) && readdirSync(endpointDirectory()).includes(basename(profileEndpoint(instanceId)));
 
-function encodeFrame(value: unknown): Buffer {
+function encodeFrame(value: unknown): Buffer
+{
   const body = Buffer.from(JSON.stringify(value), "utf8");
   const header = Buffer.alloc(4);
   header.writeUInt32LE(body.length);
   return Buffer.concat([header, body]);
 }
 
-function messages(stream: NodeJS.ReadableStream) {
+function messages(stream: NodeJS.ReadableStream)
+{
   let buffer = Buffer.alloc(0);
   const queued: unknown[] = [];
   const readers: ((value: unknown) => void)[] = [];
-  stream.on("data", (chunk: Buffer) => {
+  stream.on("data", (chunk: Buffer) =>
+  {
     buffer = Buffer.concat([buffer, chunk]);
-    while (buffer.length >= 4 && buffer.length >= 4 + buffer.readUInt32LE(0)) {
+    while (buffer.length >= 4 && buffer.length >= 4 + buffer.readUInt32LE(0))
+    {
       const length = buffer.readUInt32LE(0);
       const message: unknown = JSON.parse(buffer.subarray(4, 4 + length).toString("utf8"));
       buffer = buffer.subarray(4 + length);
@@ -49,12 +54,16 @@ function messages(stream: NodeJS.ReadableStream) {
   return () => queued.length ? Promise.resolve(queued.shift()) : new Promise<unknown>(resolve => readers.push(resolve));
 }
 
-function client(pipe: string, version = protocolVersion, request: object = { op: "describe", protocolVersion: version }) {
+function client(pipe: string, version = protocolVersion, request: object = { op: "describe", protocolVersion: version })
+{
   const socket = createConnection(pipe);
   cleanups.push(() => socket.destroy());
   const chunks: Buffer[] = [];
-  const response = new Promise<{ ok: boolean; code?: string; value?: unknown; file?: { data: string } }>((resolve, reject) => {
-    socket.on("data", chunk => {
+  const response = new Promise<{ ok: boolean; code?: string; value?: unknown; file?: { data: string } }>((resolve, reject) =>
+  {
+    socket.on("data", (data: string | Buffer) =>
+    {
+      const chunk = typeof data === "string" ? Buffer.from(data) : data;
       chunks.push(chunk);
       if (chunk.includes(10))
         resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")) as { ok: boolean; code?: string; value?: unknown; file?: { data: string } });
@@ -65,7 +74,8 @@ function client(pipe: string, version = protocolVersion, request: object = { op:
   return response.finally(() => socket.end());
 }
 
-function host(hostOrigin = origin) {
+function host(hostOrigin = origin)
+{
   const child = spawn(hostBinary(), [hostOrigin], { stdio: "pipe" });
   cleanups.push(() => child.kill());
   let stderr = "";
@@ -73,12 +83,14 @@ function host(hostOrigin = origin) {
   return { child, next: messages(child.stdout), exited: once(child, "exit"), stderr: () => stderr };
 }
 
-async function ready(h: ReturnType<typeof host>, p = profile()) {
+async function ready(h: ReturnType<typeof host>, p = profile())
+{
   h.child.stdin.write(encodeFrame({ type: "hello", profile: p }));
   return await h.next() as { type: string; pipe: string };
 }
 
-it("relays concurrent clients by id", async () => {
+it("relays concurrent clients by id", async () =>
+{
   const h = host();
   const p = profile();
   const { pipe } = await ready(h, p);
@@ -96,7 +108,8 @@ it("relays concurrent clients by id", async () => {
   expect((await client(pipe, 99)).code).toBe("protocol_mismatch");
 });
 
-it("sends a call's files in ordered chunks under the native message cap, then the call without them", async () => {
+it("sends a call's files in ordered chunks under the native message cap, then the call without them", async () =>
+{
   const h = host();
   const { pipe } = await ready(h);
   const big = "QUJD".repeat((fileChunkChars + 4000) / 4);
@@ -110,7 +123,8 @@ it("sends a call's files in ordered chunks under the native message cap, then th
   expect(call).toEqual({ op: "call", protocolVersion, tool: "fixture", caller: "test", args: { a: 1 }, id: chunks[0].id });
 });
 
-it("reassembles ordered responseChunks larger than one native message and attaches file to the pipe response", async () => {
+it("reassembles ordered responseChunks larger than one native message and attaches file to the pipe response", async () =>
+{
   const h = host();
   const p = profile();
   const { pipe } = await ready(h, p);
@@ -134,7 +148,8 @@ it("reassembles ordered responseChunks larger than one native message and attach
   expect(await emptyPending).toMatchObject({ ok: true, value: { bytes: 0 }, file: { data: "" } });
 });
 
-it("refuses responseChunks exceeding 25 MB with result_too_large and exits 1 on out-of-order chunks", async () => {
+it("refuses responseChunks exceeding 25 MB with result_too_large and exits 1 on out-of-order chunks", async () =>
+{
   const h = host();
   const p = profile();
   const { pipe } = await ready(h, p);
@@ -154,7 +169,8 @@ it("refuses responseChunks exceeding 25 MB with result_too_large and exits 1 on 
   expect((await h.exited)[0]).toBe(1);
 });
 
-it("refuses files over 25 MB without relaying anything", async () => {
+it("refuses files over 25 MB without relaying anything", async () =>
+{
   const h = host();
   const { pipe } = await ready(h);
   const response = await client(pipe, protocolVersion, { op: "call", protocolVersion, tool: "fixture", caller: "test",
@@ -162,13 +178,15 @@ it("refuses files over 25 MB without relaying anything", async () => {
   expect(response).toMatchObject({ ok: false, code: "tool_args_invalid" });
 });
 
-it("refuses an invalid request line", async () => {
+it("refuses an invalid request line", async () =>
+{
   const h = host();
   const { pipe } = await ready(h);
   expect(await client(pipe, protocolVersion, { op: "watch", protocolVersion })).toMatchObject({ ok: false, code: "extension_error" });
 });
 
-it("refuses incompatible hello before creating a pipe", async () => {
+it("refuses incompatible hello before creating a pipe", async () =>
+{
   const h = host();
   const p = { ...profile(), protocolVersion: 99 };
   h.child.stdin.write(encodeFrame({ type: "hello", profile: p }));
@@ -177,7 +195,8 @@ it("refuses incompatible hello before creating a pipe", async () => {
   expect(endpointExists(p.instanceId)).toBe(false);
 });
 
-it("refuses a busy profile pipe after the bounded retries", async () => {
+it("refuses a busy profile pipe after the bounded retries", async () =>
+{
   const first = host();
   const p = profile();
   await ready(first, p);
@@ -187,7 +206,8 @@ it("refuses a busy profile pipe after the bounded retries", async () => {
   expect(first.child.exitCode).toBeNull();
 });
 
-it("is silent until hello, disconnects pending requests and removes its pipe", async () => {
+it("is silent until hello, disconnects pending requests and removes its pipe", async () =>
+{
   const h = host();
   const p = profile();
   const { type, pipe } = await ready(h, p);
@@ -201,18 +221,21 @@ it("is silent until hello, disconnects pending requests and removes its pipe", a
   expect(h.stderr()).toBe("");
 });
 
-it("exits 1 on an unexpected native message", async () => {
+it("exits 1 on an unexpected native message", async () =>
+{
   const h = host();
   await ready(h);
   h.child.stdin.write(encodeFrame({ type: "hello", profile: profile() }));
   expect((await h.exited)[0]).toBe(1);
 });
 
-it.each(["origin", "oversize"])("rejects %s with exit 1 and no output", async mode => {
+it.each(["origin", "oversize"])("rejects %s with exit 1 and no output", async mode =>
+{
   const h = host(mode === "origin" ? "chrome-extension://invalid/" : origin);
   let stdout = "";
   h.child.stdout.on("data", (chunk: Buffer) => stdout += chunk.toString());
-  if (mode === "oversize") {
+  if (mode === "oversize")
+  {
     const header = Buffer.alloc(4);
     header.writeUInt32LE(maxMessageBytes + 1);
     h.child.stdin.write(header);

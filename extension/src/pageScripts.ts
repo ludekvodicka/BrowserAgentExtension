@@ -3,7 +3,8 @@ import type { BrowserTool, PageScript } from "./tools/browserTool.ts";
 
 type Scripting = Pick<typeof chrome.scripting, "getRegisteredContentScripts" | "registerContentScripts" | "unregisterContentScripts">;
 
-export class PageScripts {
+export class PageScripts
+{
   private state: ProfileState;
   private tools: readonly Pick<BrowserTool, "id" | "hosts" | "pageScripts">[];
   private permissions: Pick<typeof chrome.permissions, "contains">;
@@ -11,7 +12,8 @@ export class PageScripts {
   private queue: Promise<void> = Promise.resolve();
 
   constructor(state: ProfileState, tools: readonly Pick<BrowserTool, "id" | "hosts" | "pageScripts">[],
-    permissions: Pick<typeof chrome.permissions, "contains">, scripting: Scripting) {
+    permissions: Pick<typeof chrome.permissions, "contains">, scripting: Scripting)
+    {
     this.state = state;
     this.tools = tools;
     this.permissions = permissions;
@@ -19,12 +21,14 @@ export class PageScripts {
   }
 
   // Serialized: two overlapping syncs would register the same script id twice.
-  sync(): Promise<void> {
+  sync(): Promise<void>
+  {
     this.queue = this.queue.then(() => this.apply(), () => this.apply());
     return this.queue;
   }
 
-  private async apply(): Promise<void> {
+  private async apply(): Promise<void>
+  {
     const { enabledTools } = await this.state.read();
     const wanted: PageScript[] = [];
     for (const tool of this.tools)

@@ -7,7 +7,8 @@ import type { PageData, PanelMount, StatusData } from "../src/pageData.ts";
 const windows: JSDOM[] = [];
 afterEach(() => windows.splice(0).forEach(dom => dom.window.close()));
 
-async function setup(options: { panels?: Record<string, PanelMount>; saved?: Record<string, unknown>; log?: PageData["log"] } = {}) {
+async function setup(options: { panels?: Record<string, PanelMount>; saved?: Record<string, unknown>; log?: PageData["log"] } = {})
+{
   const dom = new JSDOM(readFileSync(new URL("../popup.html", import.meta.url), "utf8"));
   windows.push(dom);
   const document = dom.window.document;
@@ -28,7 +29,8 @@ async function setup(options: { panels?: Record<string, PanelMount>; saved?: Rec
   return { dom, document, saved, runtime, openSettings };
 }
 
-it("has no tab bar and no tool settings: only state, Agent access, facts, recent requests and two buttons", async () => {
+it("has no tab bar and no tool settings: only state, Agent access, facts, recent requests and two buttons", async () =>
+{
   const { document } = await setup();
   expect(document.querySelector("[role=tab], [role=tablist], nav")).toBeNull();
   expect(document.querySelectorAll("[data-tool], [data-switch]")).toHaveLength(0);
@@ -43,7 +45,8 @@ it("has no tab bar and no tool settings: only state, Agent access, facts, recent
   expect([...document.querySelectorAll("button")].map(button => button.textContent)).toEqual(["Open full log", "Settings ↗"]);
 });
 
-it("lists the newest 5 requests first and marks a refusal", async () => {
+it("lists the newest 5 requests first and marks a refusal", async () =>
+{
   const { document } = await setup();
   const rows = [...document.querySelectorAll("#requests li")];
   expect(rows).toHaveLength(5);
@@ -54,7 +57,8 @@ it("lists the newest 5 requests first and marks a refusal", async () => {
   expect(empty.document.getElementById("requests")!.textContent).toBe("No requests yet.");
 });
 
-it("saves Agent access from the popup", async () => {
+it("saves Agent access from the popup", async () =>
+{
   const { document, saved } = await setup();
   const access = document.getElementById("agent-access") as HTMLInputElement;
   access.click();
@@ -62,7 +66,8 @@ it("saves Agent access from the popup", async () => {
   await vi.waitFor(() => expect(document.getElementById("message")!.textContent).toBe("Agent access is off."));
 });
 
-it("opens the settings page at the log, and at the last used section", async () => {
+it("opens the settings page at the log, and at the last used section", async () =>
+{
   const { document, openSettings } = await setup({ saved: { settingsSection: "page-control" } });
   document.getElementById("open-log")!.click();
   expect(openSettings).toHaveBeenLastCalledWith("log");
@@ -73,18 +78,22 @@ it("opens the settings page at the log, and at the last used section", async () 
   await vi.waitFor(() => expect(first.openSettings).toHaveBeenLastCalledWith("profile"));
 });
 
-it("shows the Waiting card only while a panel renders a row, and counts the pending ones", async () => {
+it("shows the Waiting card only while a panel renders a row, and counts the pending ones", async () =>
+{
   let site: (rows: string[]) => void = () => {};
   const panels: Record<string, PanelMount> = {
-    siteAccess: (container, onRender) => {
-      site = rows => {
+    siteAccess: (container, onRender) =>
+    {
+      site = rows =>
+      {
         container.innerHTML = rows.join("");
         onRender();
       };
       return Promise.resolve();
     },
-    debugAccess: (container, onRender) => {
-      container.innerHTML = '<div class="waiting-row" data-pending="debug">Debug access</div>';
+    debugAccess: (container, onRender) =>
+    {
+      container.innerHTML = "<div class=\"waiting-row\" data-pending=\"debug\">Debug access</div>";
       onRender();
       return Promise.resolve();
     },
@@ -95,16 +104,17 @@ it("shows the Waiting card only while a panel renders a row, and counts the pend
   expect(waiting.hidden).toBe(false);
   expect(title.textContent).toBe("Waiting for you · 1");
   expect([...document.querySelectorAll("#waiting-panels > [data-panel]")].map(node => (node as HTMLElement).dataset.panel)).toEqual(["page-control", "debug-console"]);
-  site(['<div class="waiting-row" data-pending="site">Site access</div>']);
+  site(["<div class=\"waiting-row\" data-pending=\"site\">Site access</div>"]);
   expect(title.textContent).toBe("Waiting for you · 2");
   document.querySelector("[data-panel=debug-console]")!.replaceChildren();
-  site(['<div class="waiting-row">This tab</div>']);
+  site(["<div class=\"waiting-row\">This tab</div>"]);
   expect(waiting.hidden).toBe(false);
   expect(title.hidden).toBe(true);
   site([]);
   expect(waiting.hidden).toBe(true);
 });
 
-it("refuses a tool group panel that no renderer was registered for", async () => {
+it("refuses a tool group panel that no renderer was registered for", async () =>
+{
   await expect(setup({ panels: { siteAccess: () => Promise.resolve() } })).rejects.toThrow("No renderer registered");
 });

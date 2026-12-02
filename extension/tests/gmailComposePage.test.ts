@@ -15,7 +15,8 @@ const conversation = `<div role="main"><div role="list">
 const janaMessage = conversation.match(/<div role="listitem" id="jana">[\s\S]*?<\/button><\/div><\/div>/)![0];
 const bubbled = conversation.replace(janaMessage, `<div class="kQ adv"><span class="adx" role="button">1</span></div>`);
 
-function page(recipient: string, html = conversation) {
+function page(recipient: string, html = conversation)
+{
   const dom = new JSDOM(html);
   const { window } = dom;
   const document = window.document;
@@ -24,7 +25,8 @@ function page(recipient: string, html = conversation) {
   const pressed: string[] = [];
   const handlers = new Map<string, (target: HTMLElement) => void>();
   let editor: HTMLElement | null = null;
-  document.addEventListener("click", event => {
+  document.addEventListener("click", event =>
+  {
     const target = event.target as HTMLElement;
     pressed.push(target.id || target.className);
     handlers.get(target.id)?.(target);
@@ -32,14 +34,16 @@ function page(recipient: string, html = conversation) {
       target.parentElement!.outerHTML = janaMessage;
     if (target.className === "kv")
       document.querySelector("#jana .content")!.removeAttribute("hidden");
-    if (target.id.endsWith("-reply")) {
+    if (target.id.endsWith("-reply"))
+    {
       const compose = document.createElement("div");
       compose.innerHTML = `<div class="afV" data-hovercard-id="${recipient}" hidden>${recipient}</div><table><tr><td><div contenteditable="true" role="textbox"></div><div command="Files"></div></td></tr></table>`;
       document.body.append(compose);
       editor = compose.querySelector("[role='textbox']");
     }
   });
-  document.execCommand = (command: string, _ui?: boolean, value?: string) => {
+  document.execCommand = (command: string, _ui?: boolean, value?: string) =>
+  {
     editor!.textContent += command === "insertText" ? value! : "\n";
     return true;
   };
@@ -48,26 +52,30 @@ function page(recipient: string, html = conversation) {
   return { run, pressed, document, editor: () => editor, onPress: (id: string, handler: (target: HTMLElement) => void) => handlers.set(id, handler) };
 }
 
-it("expands the sender's collapsed message and replies through its own reply button", async () => {
+it("expands the sender's collapsed message and replies through its own reply button", async () =>
+{
   const p = page("jana@example.com");
   expect(await p.run("reply", "Dobrý den,\nděkuji.", [], "Jana@Example.com")).toEqual({ kind: "filled", attached: [], discarded: 0 });
   expect(p.pressed).toEqual(["kv", "jana-reply"]);
   expect(p.editor()!.textContent).toBe("Dobrý den,\nděkuji.");
 });
 
-it("types nothing when the opened reply does not show the sender among its recipients", async () => {
+it("types nothing when the opened reply does not show the sender among its recipients", async () =>
+{
   const p = page("other@example.com");
   expect(await p.run("reply", "x", [], "jana@example.com")).toEqual({ kind: "other_recipient" });
   expect(p.editor()!.textContent).toBe("");
 });
 
-it("refuses a sender that has no message in the conversation", async () => {
+it("refuses a sender that has no message in the conversation", async () =>
+{
   const p = page("x@example.com");
   expect(await p.run("reply", "x", [], "nobody@example.com")).toEqual({ kind: "no_message" });
   expect(p.pressed).toEqual([]);
 });
 
-it("opens the count bubble that hides the sender's message first", async () => {
+it("opens the count bubble that hides the sender's message first", async () =>
+{
   const p = page("jana@example.com", bubbled);
   expect(await p.run("reply", "x", [], "jana@example.com")).toEqual({ kind: "filled", attached: [], discarded: 0 });
   expect(p.pressed).toEqual(["adx", "kv", "jana-reply"]);
@@ -78,7 +86,8 @@ const drafted = conversation.replace(`<button aria-label="Odpovědět" id="jan-r
   <div role="region" id="draft-jan"><span email="jan@example.com" class="aDr">Jan</span><div contenteditable="true" role="textbox">Old text</div><div role="button" class="oh" id="discard-jan"></div></div>
   <div role="region" id="draft-other"><span email="other@example.com" class="aDr">Other</span><div contenteditable="true" role="textbox">Other text</div><div role="button" class="oh" id="discard-other"></div></div>`);
 
-it("discards the open drafts to the sender before it opens the new reply", async () => {
+it("discards the open drafts to the sender before it opens the new reply", async () =>
+{
   const p = page("jan@example.com", drafted);
   p.onPress("discard-jan", target => target.closest("[role='region']")!.remove());
   expect(await p.run("reply", "Nový text", [], "jan@example.com", true)).toEqual({ kind: "filled", attached: [], discarded: 1 });
@@ -87,13 +96,15 @@ it("discards the open drafts to the sender before it opens the new reply", async
   expect(p.editor()!.textContent).toBe("Nový text");
 });
 
-it("leaves the drafts alone without replaceDraft", async () => {
+it("leaves the drafts alone without replaceDraft", async () =>
+{
   const p = page("jan@example.com", drafted);
   expect(await p.run("reply", "x", [], "jan@example.com")).toMatchObject({ kind: "filled", discarded: 0 });
   expect(p.pressed).toEqual(["jan-reply"]);
 });
 
-it("types nothing when a draft stays open after its discard button", async () => {
+it("types nothing when a draft stays open after its discard button", async () =>
+{
   const p = page("jan@example.com", drafted);
   expect(await p.run("reply", "x", [], "jan@example.com", true)).toEqual({ kind: "no_discard" });
   expect(p.pressed).toEqual(["discard-jan"]);

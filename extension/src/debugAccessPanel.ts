@@ -3,38 +3,45 @@ import type { DebugState } from "./tools/debug/debugAccess.ts";
 import type { PanelView } from "./pageData.ts";
 
 export async function mountDebugAccess(document: Document, container: HTMLElement, runtime: Pick<typeof chrome.runtime, "sendMessage">,
-  view: PanelView = "settings", onRender: () => void = () => {}): Promise<void> {
+  view: PanelView = "settings", onRender: () => void = () => {}): Promise<void>
+  {
   let busy = false;
   let renderedData = "";
   const message = document.getElementById("message")!;
-  async function send(action: string, fields: Record<string, unknown> = {}): Promise<DebugState> {
+  async function send(action: string, fields: Record<string, unknown> = {}): Promise<DebugState>
+  {
     const result: unknown = await runtime.sendMessage({ op: "debug-access", action, ...fields });
     if (!isRecord(result) || result.error)
       throw new Error(isRecord(result) && typeof result.error === "string" && result.error ? result.error : "Cannot read debug access.");
     return result as DebugState;
   }
-  function button(text: string, action: () => Promise<unknown>, done: string, className = "action"): HTMLButtonElement {
+  function button(text: string, action: () => Promise<unknown>, done: string, className = "action"): HTMLButtonElement
+  {
     const node = document.createElement("button");
     node.type = "button";
     node.className = className;
     node.textContent = text;
-    node.addEventListener("click", () => {
+    node.addEventListener("click", () =>
+    {
       if (busy)
         return;
       busy = true;
-      void action().then(() => { message.textContent = done; }).catch(error => {
+      void action().then(() => { message.textContent = done; }).catch(error =>
+      {
         message.textContent = error instanceof Error ? error.message : "Could not update debug access.";
       }).finally(() => { busy = false; void refresh(); });
     });
     return node;
   }
-  function paragraph(text: string, className = ""): HTMLParagraphElement {
+  function paragraph(text: string, className = ""): HTMLParagraphElement
+  {
     const node = document.createElement("p");
     node.className = className;
     node.textContent = text;
     return node;
   }
-  async function refresh(): Promise<void> {
+  async function refresh(): Promise<void>
+  {
     if (busy)
       return;
     const data = await send("read");
@@ -50,9 +57,11 @@ export async function mountDebugAccess(document: Document, container: HTMLElemen
       button("Approve for 10 minutes", () => send("approve", { id: pending.id, minutes: 10 }), "Debug access approved for 10 minutes.", `${className} primary`),
       button("Approve for 1 hour", () => send("approve", { id: pending.id, minutes: 60 }), "Debug access approved for 1 hour.", className),
       button("Deny", () => send("deny", { id: pending.id }), "Debug request denied.", className)] : [];
-    if (view === "waiting") {
+    if (view === "waiting")
+    {
       container.replaceChildren();
-      if (pending) {
+      if (pending)
+      {
         const row = document.createElement("div");
         row.className = "waiting-row";
         row.dataset.pending = "debug";
@@ -68,12 +77,14 @@ export async function mountDebugAccess(document: Document, container: HTMLElemen
       }
       onRender();
       return;
-    } else if (view !== "settings")
+    }
+    else if (view !== "settings")
       throw new Error("Unknown debug access view.");
     container.replaceChildren(paragraph("Debug access lets the agent call this profile's extension APIs (chrome.*), "
       + "except cookies and storage: it can list, open and close tabs and windows and read their URLs. "
       + "Approve only when you asked for debugging. Access ends by itself.", "muted"));
-    if (pending) {
+    if (pending)
+    {
       const row = document.createElement("div");
       row.className = "card debug-request";
       row.dataset.pending = "debug";
@@ -86,7 +97,8 @@ export async function mountDebugAccess(document: Document, container: HTMLElemen
         paragraph(`The request expires at ${new Date(pending.expiresAt).toLocaleTimeString()}.`, "muted"), actions);
       container.append(row);
     }
-    if (data.grant) {
+    if (data.grant)
+    {
       const row = document.createElement("div");
       row.className = "card debug-grant";
       const state = document.createElement("strong");
@@ -95,7 +107,8 @@ export async function mountDebugAccess(document: Document, container: HTMLElemen
       row.append(state, paragraph(`${data.grant.caller}: ${data.grant.reason}`, "muted"),
         button("Stop now", () => send("revoke"), "Debug access stopped."));
       container.append(row);
-    } else if (!pending)
+    }
+    else if (!pending)
       container.append(paragraph(request ? `Debug access is off. Last request: ${request.status}.` : "Debug access is off."));
     onRender();
   }

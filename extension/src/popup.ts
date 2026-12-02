@@ -5,11 +5,13 @@ import type { RequestLogEntry } from "./requestLog.ts";
 
 export const recentRequests = 5;
 
-function renderStatus(document: Document, status: StatusData): void {
+function renderStatus(document: Document, status: StatusData): void
+{
   renderConnection(document, status.connection);
   const facts = document.getElementById("facts")!;
   facts.querySelectorAll("[data-live]").forEach(node => node.remove());
-  for (const fact of status.facts) {
+  for (const fact of status.facts)
+  {
     const label = document.createElement("dt");
     const value = document.createElement("dd");
     label.dataset.live = value.dataset.live = "";
@@ -19,10 +21,12 @@ function renderStatus(document: Document, status: StatusData): void {
   }
 }
 
-function renderRequests(document: Document, log: RequestLogEntry[]): void {
+function renderRequests(document: Document, log: RequestLogEntry[]): void
+{
   const requests = document.getElementById("requests")!;
   requests.replaceChildren();
-  for (const entry of log.slice(-recentRequests).reverse()) {
+  for (const entry of log.slice(-recentRequests).reverse())
+  {
     const item = document.createElement("li");
     const time = new Date(entry.at);
     const when = document.createElement("span");
@@ -33,7 +37,8 @@ function renderRequests(document: Document, log: RequestLogEntry[]): void {
     item.append(when, what, outcomeElement(document, entry.outcome));
     requests.append(item);
   }
-  if (!log.length) {
+  if (!log.length)
+  {
     const empty = document.createElement("li");
     empty.textContent = "No requests yet.";
     requests.append(empty);
@@ -42,7 +47,8 @@ function renderRequests(document: Document, log: RequestLogEntry[]): void {
 
 export async function mountPopup(document: Document, runtime: Pick<typeof chrome.runtime, "sendMessage">,
   storage: Pick<typeof chrome.storage.local, "get" | "set">, registrationCommand: string, openSettings: (section: string) => Promise<void>,
-  panels: Record<string, PanelMount> = {}): Promise<void> {
+  panels: Record<string, PanelMount> = {}): Promise<void>
+  {
   const data: PageData = await runtime.sendMessage({ op: "page-data" });
   if (!data?.profile)
     throw new Error("Cannot read the profile. Reload the extension.");
@@ -59,11 +65,13 @@ export async function mountPopup(document: Document, runtime: Pick<typeof chrome
   const status = () => runtime.sendMessage({ op: "status" }).then((status: StatusData) => renderStatus(document, status));
   await status().catch(() => {});
   const window = document.defaultView;
-  if (window) {
+  if (window)
+  {
     const timer = window.setInterval(() => void status().catch(() => {}), 1000);
     window.addEventListener("pagehide", () => window.clearInterval(timer), { once: true });
   }
-  access.addEventListener("change", () => {
+  access.addEventListener("change", () =>
+  {
     access.disabled = true;
     void state.setAgentAccess(access.checked).then(() => { message.textContent = access.checked ? "Agent access is on." : "Agent access is off."; })
       .catch(() => { access.checked = !access.checked; message.textContent = "Could not save agent access."; })
@@ -75,14 +83,16 @@ export async function mountPopup(document: Document, runtime: Pick<typeof chrome
     .then(({ settingsSection }) => open(typeof settingsSection === "string" ? settingsSection : "profile")));
   const waiting = document.getElementById("waiting")!;
   const waitingPanels = document.getElementById("waiting-panels")!;
-  const showWaiting = () => {
+  const showWaiting = () =>
+  {
     const pending = waitingPanels.querySelectorAll("[data-pending]").length;
     const title = document.getElementById("waiting-title")!;
     title.hidden = !pending;
     title.textContent = `Waiting for you · ${pending}`;
     waiting.hidden = !waitingPanels.querySelector(".waiting-row");
   };
-  for (const group of data.groups.filter(group => group.panel)) {
+  for (const group of data.groups.filter(group => group.panel))
+  {
     const mount = panels[group.panel!];
     if (!mount)
       throw new Error("No renderer registered for this tool group's panel.");

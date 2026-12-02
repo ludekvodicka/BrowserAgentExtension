@@ -10,16 +10,19 @@ let data: Record<string, unknown>;
 let permitted: Set<string>;
 let tabById: Map<number, chrome.tabs.Tab>;
 
-function makeTab(id: number, url: string): chrome.tabs.Tab {
+function makeTab(id: number, url: string): chrome.tabs.Tab
+{
   return { id, windowId: 1, url, title: "Document", active: true, status: "complete", discarded: false } as chrome.tabs.Tab;
 }
 
-async function approve(origin: string): Promise<void> {
+async function approve(origin: string): Promise<void>
+{
   permitted.add(hostPattern(origin));
   await new SiteAccess().beginApproval(origin, null);
 }
 
-beforeEach(() => {
+beforeEach(() =>
+{
   data = { instanceId: "00000000-0000-4000-8000-000000000000", agentAccess: true, enabledTools: [pageDownload.id] };
   permitted = new Set();
   tabById = new Map([
@@ -42,7 +45,8 @@ beforeEach(() => {
       getBadgeText: vi.fn(() => Promise.resolve("")),
     },
     tabs: {
-      get: vi.fn((id: number) => {
+      get: vi.fn((id: number) =>
+      {
         const tab = tabById.get(id);
         return tab ? Promise.resolve(tab) : Promise.reject(new Error("No tab"));
       }),
@@ -51,12 +55,14 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
+afterEach(() =>
+{
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
-it("registers page.download as a sensitive tool under its own off-by-default switch", () => {
+it("registers page.download as a sensitive tool under its own off-by-default switch", () =>
+{
   expect(pageDownload.sensitive).toBe(true);
   expect(tools.some(tool => tool.id === "page.download")).toBe(true);
   const pageGroup = groups.find(group => group.section === "page" && group.id === "control")!;
@@ -67,24 +73,26 @@ it("registers page.download as a sensitive tool under its own off-by-default swi
   expect(switches.find(item => item.id === "download")!.tools).toEqual(["page.download"]);
 });
 
-it("parses Content-Disposition filenames including RFC 5987 filename*, quotes and sanitization", () => {
-  expect(parseContentDispositionFileName('attachment; filename="Report.docx"')).toBe("Report.docx");
+it("parses Content-Disposition filenames including RFC 5987 filename*, quotes and sanitization", () =>
+{
+  expect(parseContentDispositionFileName("attachment; filename=\"Report.docx\"")).toBe("Report.docx");
   expect(parseContentDispositionFileName("attachment; filename=report.pdf")).toBe("report.pdf");
-  expect(parseContentDispositionFileName('attachment; filename="a \\"quoted\\"; name.txt"')).toBe('a "quoted"; name.txt');
+  expect(parseContentDispositionFileName("attachment; filename=\"a \\\"quoted\\\"; name.txt\"")).toBe("a \"quoted\"; name.txt");
   expect(parseContentDispositionFileName("attachment; filename=\"fallback.docx\"; filename*=UTF-8''P%C5%99%C3%ADloha%201.docx")).toBe("Příloha 1.docx");
   expect(parseContentDispositionFileName("attachment; filename*=utf-8'cs'Zpr%C3%A1va%202026.pdf; filename=\"Zprava.pdf\"")).toBe("Zpráva 2026.pdf");
   expect(parseContentDispositionFileName("attachment; filename*=ISO-8859-1''%A3%20rates.pdf")).toBe("£ rates.pdf");
   expect(parseContentDispositionFileName("attachment; filename*=UTF-8''%E0%A4%A; filename=\"valid.bin\"")).toBe("valid.bin");
-  expect(parseContentDispositionFileName('inline; filename="../../secret/doc.pdf"')).toBe("doc.pdf");
-  expect(parseContentDispositionFileName('attachment; filename="C:\\temp\\notes\x00.txt"')).toBe("notes.txt");
-  expect(parseContentDispositionFileName('attachment; filename=".."')).toBeNull();
+  expect(parseContentDispositionFileName("inline; filename=\"../../secret/doc.pdf\"")).toBe("doc.pdf");
+  expect(parseContentDispositionFileName("attachment; filename=\"C:\\temp\\notes\x00.txt\"")).toBe("notes.txt");
+  expect(parseContentDispositionFileName("attachment; filename=\"..\"")).toBeNull();
   expect(parseContentDispositionFileName("attachment")).toBeNull();
   expect(parseContentDispositionFileName(null)).toBeNull();
   expect(normalizeMimeType("Text/HTML; charset=utf-8")).toBe("text/html");
   expect(normalizeMimeType(null)).toBe("");
 });
 
-it("flags non-2xx status and HTML responses with clear warnings without guessing on normal documents", () => {
+it("flags non-2xx status and HTML responses with clear warnings without guessing on normal documents", () =>
+{
   expect(downloadWarning(200, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")).toBeUndefined();
   expect(downloadWarning(200, "application/pdf")).toBeUndefined();
   expect(downloadWarning(200, "text/html")).toContain("text/html");
@@ -93,7 +101,8 @@ it("flags non-2xx status and HTML responses with clear warnings without guessing
   expect(downloadWarning(404, "application/json")).toContain("HTTP 404");
 });
 
-it("downloads a file from an approved origin and returns metadata separately from binary bytes", async () => {
+it("downloads a file from an approved origin and returns metadata separately from binary bytes", async () =>
+{
   await approve("https://docs.example");
   const payload = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x01, 0x02, 0x03]);
   const injected: PageDownloadPageResult = {
@@ -127,7 +136,8 @@ it("downloads a file from an approved origin and returns metadata separately fro
   }));
 });
 
-it("reports non-2xx and HTML responses with warning metadata", async () => {
+it("reports non-2xx and HTML responses with warning metadata", async () =>
+{
   await approve("https://docs.example");
   const html = Buffer.from("<html><body>Sign in</body></html>", "utf8");
   vi.mocked(chrome.scripting.executeScript).mockResolvedValueOnce([{
@@ -144,14 +154,16 @@ it("reports non-2xx and HTML responses with warning metadata", async () => {
 
   const result = await pageDownload.run({ tabId: 7, url: "https://docs.example/file.docx" });
   expect(result.ok).toBe(true);
-  if (result.ok) {
+  if (result.ok)
+  {
     const value = result.value as { status: number; mimeType: string; fileName: string | null; bytes: number; warning?: string };
     expect(value).toMatchObject({ status: 200, mimeType: "text/html", fileName: null, bytes: html.length });
     expect(value.warning).toContain("text/html");
   }
 });
 
-it("refuses unapproved origins, cross-origin URLs against the tab, and invalid arguments", async () => {
+it("refuses unapproved origins, cross-origin URLs against the tab, and invalid arguments", async () =>
+{
   await approve("https://docs.example");
   await approve("https://other.example");
 
@@ -164,14 +176,16 @@ it("refuses unapproved origins, cross-origin URLs against the tab, and invalid a
   expect(chrome.scripting.executeScript).not.toHaveBeenCalled();
 });
 
-it("refuses redirects to an unapproved origin and grants revoked mid-download", async () => {
+it("refuses redirects to an unapproved origin and grants revoked mid-download", async () =>
+{
   await approve("https://docs.example");
   vi.mocked(chrome.scripting.executeScript).mockResolvedValueOnce([{
     result: { kind: "redirect_denied", finalOrigin: "https://login.example", finalUrl: "https://login.example/auth" } satisfies PageDownloadPageResult,
   }] as never);
   const redirected = await pageDownload.run({ tabId: 7, url: "https://docs.example/file.docx" });
   expect(redirected.ok).toBe(false);
-  if (!redirected.ok) {
+  if (!redirected.ok)
+  {
     expect(redirected.code).toBe("permission_missing");
     expect(redirected.message).toContain("https://login.example");
   }
@@ -186,7 +200,8 @@ it("refuses redirects to an unapproved origin and grants revoked mid-download", 
   expect(revoked).not.toHaveProperty("file");
 });
 
-it("refuses files over the 25 MB limit with result_too_large", async () => {
+it("refuses files over the 25 MB limit with result_too_large", async () =>
+{
   await approve("https://docs.example");
   vi.mocked(chrome.scripting.executeScript).mockResolvedValueOnce([{
     result: { kind: "too_large", bytes: maxFileBytes + 1 } satisfies PageDownloadPageResult,
@@ -196,7 +211,8 @@ it("refuses files over the 25 MB limit with result_too_large", async () => {
   expect(result).not.toHaveProperty("file");
 });
 
-it("in-page script checks origin, cancels redirects to unapproved origins, enforces the byte cap and encodes > 1 MiB bodies", async () => {
+it("in-page script checks origin, cancels redirects to unapproved origins, enforces the byte cap and encodes > 1 MiB bodies", async () =>
+{
   vi.stubGlobal("location", { origin: "https://docs.example" });
 
   // Redirect to an unapproved origin cancels the body stream without reading it.
@@ -257,7 +273,7 @@ it("in-page script checks origin, cancels redirects to unapproved origins, enfor
     type: "basic",
     url: "https://docs.example/big.docx",
     status: 200,
-    headers: new Headers({ "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="big.docx"' }),
+    headers: new Headers({ "content-type": "application/octet-stream", "content-disposition": "attachment; filename=\"big.docx\"" }),
     body: {
       cancel: vi.fn(),
       getReader: () => ({
@@ -268,7 +284,8 @@ it("in-page script checks origin, cancels redirects to unapproved origins, enfor
   });
   const ok = await pageDownloadPage("https://docs.example/big.docx", "https://docs.example", ["https://docs.example"], maxFileBytes, 5000);
   expect(ok.kind).toBe("ok");
-  if (ok.kind === "ok") {
+  if (ok.kind === "ok")
+  {
     expect(ok.bytes).toBe(large.length);
     expect(Buffer.from(ok.data, "base64").equals(Buffer.from(large))).toBe(true);
   }

@@ -11,7 +11,8 @@ await mkdir(output, { recursive: true });
 const bun = /** @type {{ Bun: { build(options: BunBuildOptions): Promise<BunBuildResult> } }} */ (
   /** @type {unknown} */ (globalThis)
 ).Bun;
-const bundle = async (/** @type {BunBuildOptions} */ options) => {
+const bundle = async (/** @type {BunBuildOptions} */ options) =>
+{
   const result = await bun.build({ target: "browser", format: "iife", ...options });
   if (!result.success)
     throw new AggregateError(result.logs, "Bun.build failed");

@@ -3,7 +3,8 @@ import { fromExtensionPage, openSettings } from "../src/extensionPages.ts";
 
 const runtime = { id: "own", getURL: (path: string) => `chrome-extension://own/${path}` };
 
-it("accepts approval messages only from the extension's own popup and settings page, with any section hash", () => {
+it("accepts approval messages only from the extension's own popup and settings page, with any section hash", () =>
+{
   const accepted = (sender: chrome.runtime.MessageSender) => fromExtensionPage(sender, runtime);
   expect(accepted({ id: "own", url: "chrome-extension://own/popup.html" })).toBe(true);
   expect(accepted({ id: "own", url: "chrome-extension://own/options.html" })).toBe(true);
@@ -15,7 +16,8 @@ it("accepts approval messages only from the extension's own popup and settings p
   expect(accepted({ id: "own" })).toBe(false);
 });
 
-it("focuses an open settings tab and switches its section instead of opening a second one", async () => {
+it("focuses an open settings tab and switches its section instead of opening a second one", async () =>
+{
   const tabs = { create: vi.fn(() => Promise.resolve({})), update: vi.fn(() => Promise.resolve({})) } as unknown as Pick<typeof chrome.tabs, "create" | "update">;
   const windows = { update: vi.fn(() => Promise.resolve({})) } as unknown as Pick<typeof chrome.windows, "update">;
   const contexts = vi.fn(() => Promise.resolve([{ tabId: -1, windowId: -1, documentUrl: "chrome-extension://own/background.js" },

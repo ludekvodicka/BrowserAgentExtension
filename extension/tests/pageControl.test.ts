@@ -13,7 +13,8 @@ import { siteAccessMessage } from "../src/siteAccessMessages.ts";
 import { protocolVersion } from "../../shared/protocol.ts";
 
 const windows: JSDOM[] = [];
-function page(html: string, url = "https://support.example/ticket") {
+function page(html: string, url = "https://support.example/ticket")
+{
   const dom = new JSDOM(html, { url, runScripts: "outside-only", pretendToBeVisual: true });
   windows.push(dom);
   const win = dom.window;
@@ -23,7 +24,8 @@ function page(html: string, url = "https://support.example/ticket") {
   win.HTMLElement.prototype.scrollBy = vi.fn();
   win.scrollBy = vi.fn();
   win.PointerEvent = win.MouseEvent;
-  win.document.execCommand = vi.fn((_command: string, _show?: boolean, value?: string) => {
+  win.document.execCommand = vi.fn((_command: string, _show?: boolean, value?: string) =>
+  {
     const selection = win.getSelection()!;
     const range = selection.getRangeAt(0);
     range.deleteContents();
@@ -39,7 +41,8 @@ let data: Record<string, unknown>;
 let permitted: Set<string>;
 let badge: string;
 let sessionSet: ReturnType<typeof vi.fn>;
-beforeEach(() => {
+beforeEach(() =>
+{
   data = { instanceId: "00000000-0000-4000-8000-000000000000", agentAccess: true, enabledTools: pageTools.map(tool => tool.id) };
   permitted = new Set();
   badge = "";
@@ -59,14 +62,16 @@ beforeEach(() => {
 });
 afterEach(() => { windows.splice(0).forEach(dom => dom.window.close()); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-it("normalizes exact origins including IDNs and ports, but rejects credentials and non-web schemes", () => {
+it("normalizes exact origins including IDNs and ports, but rejects credentials and non-web schemes", () =>
+{
   expect(webOrigin("https://bücher.example:8443/path?q=1")).toBe("https://xn--bcher-kva.example:8443");
   expect(hostPattern("https://support.example:8443")).toBe("https://support.example/*");
   for (const input of ["javascript:alert(1)", "file:///tmp/x", "https://user:pass@example.test", "bad"])
     expect(webOrigin(input)).toBeNull();
 });
 
-it("keeps one pending request per origin, records caller, denies and expires after ten minutes", async () => {
+it("keeps one pending request per origin, records caller, denies and expires after ten minutes", async () =>
+{
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
   const access = new SiteAccess();
@@ -87,7 +92,8 @@ it("keeps one pending request per origin, records caller, denies and expires aft
   expect(badge).toBe("");
 });
 
-it("browser host permission alone is not an approval; revocation and ports are checked separately", async () => {
+it("browser host permission alone is not an approval; revocation and ports are checked separately", async () =>
+{
   const access = new SiteAccess();
   const origin = "https://support.example:8443";
   permitted.add(hostPattern(origin));
@@ -105,7 +111,8 @@ it("browser host permission alone is not an approval; revocation and ports are c
   expect(await access.check(origin)).toMatchObject({ code: "permission_missing" });
 });
 
-it("opens the settings page at the request's section when openPopup is unavailable", async () => {
+it("opens the settings page at the request's section when openPopup is unavailable", async () =>
+{
   await openApproval("page-control");
   expect(chrome.tabs.create).not.toHaveBeenCalled();
   vi.mocked(chrome.action.openPopup).mockRejectedValue(new Error("Unavailable"));
@@ -113,7 +120,8 @@ it("opens the settings page at the request's section when openPopup is unavailab
   expect(chrome.tabs.create).toHaveBeenCalledWith({ url: "chrome-extension://fixture/options.html#page-control", active: true });
 });
 
-it("requestAccess returns immediately with caller and polling reports denial without requesting permission", async () => {
+it("requestAccess returns immediately with caller and polling reports denial without requesting permission", async () =>
+{
   const request = pageTools.find(tool => tool.id === "page.requestAccess")!;
   const status = pageTools.find(tool => tool.id === "page.accessStatus")!;
   const args = { url: "https://support.example/ticket" };
@@ -127,7 +135,8 @@ it("requestAccess returns immediately with caller and polling reports denial wit
   expect(await request.run({ ...args, approve: true })).toMatchObject({ code: "tool_args_invalid" });
 });
 
-it("screenshots require an active, granted tab and are sensitive, bounded, and discarded after a tab switch", async () => {
+it("screenshots require an active, granted tab and are sensitive, bounded, and discarded after a tab switch", async () =>
+{
   const access = new SiteAccess();
   permitted.add("https://support.example/*");
   await access.beginApproval("https://support.example", null);
@@ -149,10 +158,11 @@ it("screenshots require an active, granted tab and are sensitive, bounded, and d
   expect(await tool.run({ tabId: 7 })).toMatchObject({ code: "permission_missing" });
 });
 
-it("Approve requests permission synchronously in the click handler, then stores the grant", async () => {
+it("Approve requests permission synchronously in the click handler, then stores the grant", async () =>
+{
   const access = new SiteAccess();
   const site = await access.request("https://support.example", "agent", false);
-  const { document, dom } = page('<div id="panel"></div><p id="message"></p>');
+  const { document, dom } = page("<div id=\"panel\"></div><p id=\"message\"></p>");
   const runtime = { sendMessage: vi.fn(siteAccessMessage) } as unknown as Pick<typeof chrome.runtime, "sendMessage">;
   await mountSiteAccess(document, document.getElementById("panel")!, runtime, chrome.permissions);
   expect(document.getElementById("panel")!.textContent).toContain(site.origin);
@@ -163,12 +173,13 @@ it("Approve requests permission synchronously in the click handler, then stores 
   dom.window.dispatchEvent(new dom.window.Event("pagehide"));
 });
 
-it("settings table lists the pending row first with Approve and Deny, filters by text, and approves a typed site inside the submit", async () => {
+it("settings table lists the pending row first with Approve and Deny, filters by text, and approves a typed site inside the submit", async () =>
+{
   const access = new SiteAccess();
   permitted.add(hostPattern("https://granted.example"));
   await access.beginApproval("https://granted.example", null);
   const site = await access.request("https://support.example", "agent", false);
-  const { document, dom } = page('<div id="panel"></div><p id="message"></p>');
+  const { document, dom } = page("<div id=\"panel\"></div><p id=\"message\"></p>");
   const runtime = { sendMessage: vi.fn(siteAccessMessage) } as unknown as Pick<typeof chrome.runtime, "sendMessage">;
   const rendered = vi.fn();
   await mountSiteAccess(document, document.getElementById("panel")!, runtime, chrome.permissions, "settings", rendered);
@@ -185,7 +196,7 @@ it("settings table lists the pending row first with Approve and Deny, filters by
   filter.value = "nothing matches";
   filter.dispatchEvent(new dom.window.Event("input"));
   expect(rows()).toEqual([expect.stringContaining(site.origin)]);
-  const typed = document.querySelector<HTMLInputElement>('input[aria-label="Site to approve"]')!;
+  const typed = document.querySelector<HTMLInputElement>("input[aria-label=\"Site to approve\"]")!;
   typed.value = "not a site";
   document.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { cancelable: true }));
   expect(document.getElementById("message")!.textContent).toContain("Type a web address");
@@ -197,7 +208,8 @@ it("settings table lists the pending row first with Approve and Deny, filters by
   dom.window.dispatchEvent(new dom.window.Event("pagehide"));
 });
 
-it("gives the popup facts and the trusted switch line as plain text from the site list and the debugger state", async () => {
+it("gives the popup facts and the trusted switch line as plain text from the site list and the debugger state", async () =>
+{
   const access = new SiteAccess();
   permitted.add(hostPattern("https://granted.example"));
   await access.beginApproval("https://granted.example", null);
@@ -209,11 +221,12 @@ it("gives the popup facts and the trusted switch line as plain text from the sit
   expect(debuggerText({ tabs: 1, idleUntil: 1_000 }, 8_000)).toBe("Attached to 1 tab · detaches in 0 s");
 });
 
-it("popup part shows only pending requests and Allow this site for an unapproved active tab", async () => {
+it("popup part shows only pending requests and Allow this site for an unapproved active tab", async () =>
+{
   const access = new SiteAccess();
   const site = await access.request("https://support.example", "agent", false);
   chrome.tabs.query = vi.fn(() => Promise.resolve([{ url: "https://other.example/page" } as chrome.tabs.Tab]));
-  const { document, dom } = page('<div id="panel"></div><p id="message"></p>');
+  const { document, dom } = page("<div id=\"panel\"></div><p id=\"message\"></p>");
   const runtime = { sendMessage: vi.fn(siteAccessMessage) } as unknown as Pick<typeof chrome.runtime, "sendMessage">;
   await mountSiteAccess(document, document.getElementById("panel")!, runtime, chrome.permissions, "waiting");
   const panel = document.getElementById("panel")!;
@@ -229,9 +242,10 @@ it("popup part shows only pending requests and Allow this site for an unapproved
   dom.window.dispatchEvent(new dom.window.Event("pagehide"));
 });
 
-it("snapshots visible controls with names, values, states and open shadow roots, with bounded results", () => {
-  const p = page('<label for="body">Reply</label><textarea id="body">draft</textarea><input type="checkbox" aria-label="Notify" checked><input type="password" value="fixture"><button hidden>Hidden</button><div id="shadow"></div>');
-  p.document.getElementById("shadow")!.attachShadow({ mode: "open" }).innerHTML = '<button aria-label="Comment">+</button>';
+it("snapshots visible controls with names, values, states and open shadow roots, with bounded results", () =>
+{
+  const p = page("<label for=\"body\">Reply</label><textarea id=\"body\">draft</textarea><input type=\"checkbox\" aria-label=\"Notify\" checked><input type=\"password\" value=\"fixture\"><button hidden>Hidden</button><div id=\"shadow\"></div>");
+  p.document.getElementById("shadow")!.attachShadow({ mode: "open" }).innerHTML = "<button aria-label=\"Comment\">+</button>";
   const result = p.execute(command());
   expect(result).toMatchObject({ ok: true, elements: [
     { ref: "e1", role: "textbox", name: "Reply", value: "draft" },
@@ -241,8 +255,9 @@ it("snapshots visible controls with names, values, states and open shadow roots,
   expect(p.execute(command({ limit: 1 }))).toMatchObject({ ok: true, elements: [expect.any(Object)], truncated: true });
 });
 
-it("retains the last four snapshot generations on the same page and refuses evicted, detached, ambiguous, hidden or ungranted refs", () => {
-  const p = page('<button>Comment</button><button>Comment</button>');
+it("retains the last four snapshot generations on the same page and refuses evicted, detached, ambiguous, hidden or ungranted refs", () =>
+{
+  const p = page("<button>Comment</button><button>Comment</button>");
   p.execute(command({ generation: "g1" }));
   p.execute(command({ generation: "g2" }));
   expect(p.execute(command({ operation: "act", generation: "g1", locator: { ref: "e1" }, action: "click" }))).toMatchObject({ ok: true });
@@ -255,8 +270,9 @@ it("retains the last four snapshot generations on the same page and refuses evic
   expect(p.execute(command({ origins: ["https://different.example"] }))).toMatchObject({ code: "permission_missing" });
 });
 
-it("filters snapshots by role, query, selector and frame, reports ARIA states, placeholder and optional rect", () => {
-  const p = page('<button aria-expanded="true" aria-pressed="false">Track Changes</button><div role="tab" aria-selected="true">Review</div><input aria-label="Find" placeholder="Search document" value="abc">');
+it("filters snapshots by role, query, selector and frame, reports ARIA states, placeholder and optional rect", () =>
+{
+  const p = page("<button aria-expanded=\"true\" aria-pressed=\"false\">Track Changes</button><div role=\"tab\" aria-selected=\"true\">Review</div><input aria-label=\"Find\" placeholder=\"Search document\" value=\"abc\">");
   Object.defineProperty(p.dom.window.Element.prototype, "getBoundingClientRect", {
     value() { return { left: 10.4, top: 20.6, width: 100.2, height: 30.8, right: 110.6, bottom: 51.4, x: 10.4, y: 20.6, toJSON() {} }; },
   });
@@ -271,10 +287,12 @@ it("filters snapshots by role, query, selector and frame, reports ARIA states, p
   expect(p.execute(command({ filterSelector: "div..bad" }))).toMatchObject({ ok: false, code: "tool_args_invalid" });
 });
 
-it.each(['<button type="submit">comment</button>', '<button>comment</button>', '<input type="submit" value="comment">'])(
-  "clicks control buttons of submit type, such as a comment toggle that the page handles itself: %s", html => {
+it.each(["<button type=\"submit\">comment</button>", "<button>comment</button>", "<input type=\"submit\" value=\"comment\">"])(
+  "clicks control buttons of submit type, such as a comment toggle that the page handles itself: %s", html =>
+  {
     const p = page(`<form>${html}</form><textarea hidden></textarea>`);
-    p.document.querySelector("button,input")!.addEventListener("click", event => {
+    p.document.querySelector("button,input")!.addEventListener("click", event =>
+    {
       event.preventDefault();
       p.document.querySelector("textarea")!.hidden = false;
     });
@@ -282,13 +300,15 @@ it.each(['<button type="submit">comment</button>', '<button>comment</button>', '
     expect(p.document.querySelector("textarea")!.hidden).toBe(false);
   });
 
-it("has no submit action: the agent clicks controls and leaves the final send to the user", async () => {
+it("has no submit action: the agent clicks controls and leaves the final send to the user", async () =>
+{
   const act = pageTools.find(tool => tool.id === "page.act")!;
   expect(await act.run({ tabId: 7, action: "submit", selector: "form" })).toMatchObject({ code: "tool_args_invalid" });
 });
 
-it("fills native fields and rich text, selects options, checks boxes, types and dispatches pointer/key events", () => {
-  const p = page('<input aria-label="Title"><textarea></textarea><div contenteditable="true">old</div><select><option value="a">A</option><option value="b">B</option></select><input type="checkbox">');
+it("fills native fields and rich text, selects options, checks boxes, types and dispatches pointer/key events", () =>
+{
+  const p = page("<input aria-label=\"Title\"><textarea></textarea><div contenteditable=\"true\">old</div><select><option value=\"a\">A</option><option value=\"b\">B</option></select><input type=\"checkbox\">");
   const input = p.document.querySelector("input")!;
   const changed = vi.fn();
   input.addEventListener("input", changed);
@@ -315,8 +335,9 @@ it("fills native fields and rich text, selects options, checks boxes, types and 
   expect(p.dom.window.scrollBy).toHaveBeenCalledWith({ left: 0, top: 200, behavior: "instant" });
 });
 
-it("highlights one element at a time, disabled ones too, with an optional label and without operating it", async () => {
-  const p = page('<button type="button" disabled>Renew</button><button type="button">Delete</button>');
+it("highlights one element at a time, disabled ones too, with an optional label and without operating it", async () =>
+{
+  const p = page("<button type=\"button\" disabled>Renew</button><button type=\"button\">Delete</button>");
   const clicked = vi.fn();
   p.document.addEventListener("click", clicked);
   const highlight = (selector: string, label?: string) => p.execute(command({ operation: "act", action: "highlight", locator: { selector }, label }));
@@ -333,8 +354,9 @@ it("highlights one element at a time, disabled ones too, with an optional label 
   expect(await act.run({ tabId: 7, action: "highlight", selector: "button", label: "x".repeat(201) })).toMatchObject({ code: "tool_args_invalid" });
 });
 
-it("reads bounded text and sanitized HTML without script or hidden-field content", () => {
-  const p = page('<main>Ticket <b>status</b><span hidden>hidden</span><script>untrusted_code()</script><input type="hidden" value="hidden-data"></main>');
+it("reads bounded text and sanitized HTML without script or hidden-field content", () =>
+{
+  const p = page("<main>Ticket <b>status</b><span hidden>hidden</span><script>untrusted_code()</script><input type=\"hidden\" value=\"hidden-data\"></main>");
   expect(p.execute(command({ operation: "read", format: "text", limit: 6 }))).toMatchObject({ ok: true, content: "Ticket", truncated: true });
   const html = p.execute(command({ operation: "read", format: "html", limit: 1000 }));
   expect(html).toMatchObject({ ok: true });
@@ -342,8 +364,9 @@ it("reads bounded text and sanitized HTML without script or hidden-field content
     expect(html.content).not.toMatch(/untrusted_code|hidden-data|<script/);
 });
 
-it("preserves the caret for repeated middle-of-field insertion and deletion", () => {
-  const p = page('<textarea>abcde</textarea>');
+it("preserves the caret for repeated middle-of-field insertion and deletion", () =>
+{
+  const p = page("<textarea>abcde</textarea>");
   const field = p.document.querySelector("textarea")!;
   field.setSelectionRange(2, 2);
   const press = () => p.execute(command({ operation: "act", action: "press", key: "Backspace", locator: { selector: "textarea" } }));
@@ -356,17 +379,19 @@ it("preserves the caret for repeated middle-of-field insertion and deletion", ()
   expect(field.value).toBe("cXYde");
 });
 
-it("flags incomplete DOM scans and refuses locators whose uniqueness cannot be proved", () => {
-  const p = page('<button>Action</button>' + '<i></i>'.repeat(10_001) + '<button>Action</button>');
+it("flags incomplete DOM scans and refuses locators whose uniqueness cannot be proved", () =>
+{
+  const p = page("<button>Action</button>" + "<i></i>".repeat(10_001) + "<button>Action</button>");
   expect(p.execute(command())).toMatchObject({ ok: true, truncated: true });
   expect(p.execute(command({ operation: "act", action: "click", locator: { role: "button", name: "Action" } })))
     .toMatchObject({ code: "tab_not_ready" });
 });
 
-it("uses inherited document origins for blank editor frames while refusing opaque origins", () => {
-  const p = page('<iframe></iframe>');
+it("uses inherited document origins for blank editor frames while refusing opaque origins", () =>
+{
+  const p = page("<iframe></iframe>");
   const frame = p.document.querySelector("iframe")!.contentWindow! as unknown as JSDOM["window"];
-  frame.document.body.innerHTML = '<textarea aria-label="Editor"></textarea>';
+  frame.document.body.innerHTML = "<textarea aria-label=\"Editor\"></textarea>";
   Object.defineProperty(frame.Element.prototype, "getClientRects", { value() { return [{ width: 10, height: 10 }]; } });
   const execute = frame.eval(`(${pageDocument.toString()})`) as typeof pageDocument;
   expect(frame.location.origin).toBe("null");
@@ -376,12 +401,13 @@ it("uses inherited document origins for blank editor frames while refusing opaqu
   expect(execute(command())).toMatchObject({ code: "permission_missing" });
 });
 
-it("lets the user remove terminal requests at capacity and gives an actionable refusal", async () => {
+it("lets the user remove terminal requests at capacity and gives an actionable refusal", async () =>
+{
   data.pageSites = Array.from({ length: 100 }, (_, index) => ({ origin: `https://site${index}.example`, id: String(index), caller: "agent",
     requestedAt: 0, expiresAt: 0, status: index % 2 ? "denied" : "expired" }));
   const tool = pageTools.find(tool => tool.id === "page.requestAccess")!;
   expect(await tool.run({ url: "https://new.example" })).toMatchObject({ code: "tool_denied", message: expect.stringContaining("Remove") as unknown });
-  const p = page('<div id="panel"></div><p id="message"></p>');
+  const p = page("<div id=\"panel\"></div><p id=\"message\"></p>");
   const runtime = { sendMessage: vi.fn(siteAccessMessage) } as unknown as Pick<typeof chrome.runtime, "sendMessage">;
   await mountSiteAccess(p.document, p.document.getElementById("panel")!, runtime, chrome.permissions);
   const remove = [...p.document.querySelectorAll("button")].find(button => button.textContent === "Remove");
@@ -391,9 +417,10 @@ it("lets the user remove terminal requests at capacity and gives an actionable r
   expect(await tool.run({ url: "https://new.example" })).toMatchObject({ ok: true, value: { status: "pending_approval" } });
 });
 
-it("dispatches the real registry tools through site gates and frame-bound refs, logging metadata only", async () => {
-  const p = page('<button type="button">Comment</button><textarea></textarea>');
-  const child = page('<button type="button">Frame action</button>', "https://frame.example/editor");
+it("dispatches the real registry tools through site gates and frame-bound refs, logging metadata only", async () =>
+{
+  const p = page("<button type=\"button\">Comment</button><textarea></textarea>");
+  const child = page("<button type=\"button\">Frame action</button>", "https://frame.example/editor");
   const access = new SiteAccess();
   const storage = chrome.storage.local;
   const log = new RequestLog(storage);
@@ -401,13 +428,16 @@ it("dispatches the real registry tools through site gates and frame-bound refs, 
   const call = (tool: string, args: unknown) => dispatch({ id: "test", protocolVersion, op: "call", caller: "tester", tool, args });
   expect(await call("page.snapshot", { tabId: 7 })).toMatchObject({ code: "permission_missing" });
   expect(chrome.scripting.executeScript).not.toHaveBeenCalled();
-  for (const origin of ["https://support.example", "https://frame.example"]) {
+  for (const origin of ["https://support.example", "https://frame.example"])
+  {
     permitted.add(hostPattern(origin));
     await access.beginApproval(origin, null);
   }
-  vi.mocked(chrome.scripting.executeScript).mockImplementation(((injection: { args: [PageCommand]; target: { allFrames?: boolean; documentIds?: string[] } }) => {
+  vi.mocked(chrome.scripting.executeScript).mockImplementation(((injection: { args: [PageCommand]; target: { allFrames?: boolean; documentIds?: string[] } }) =>
+  {
     const frames = injection.target.allFrames ? [0, 1] : [injection.target.documentIds?.[0] === "doc1" ? 1 : 0];
-    return Promise.resolve(frames.map(frameId => {
+    return Promise.resolve(frames.map(frameId =>
+    {
       const frame = frameId === 0 ? p : child;
       return { frameId, documentId: `doc${frameId}`, result: frame.execute(...injection.args) };
     }));
@@ -432,12 +462,14 @@ it("dispatches the real registry tools through site gates and frame-bound refs, 
   expect(JSON.stringify(await log.read())).not.toContain("Private draft");
 });
 
-it("waits for visible and hidden text or elements across frames with page.waitFor", async () => {
-  const p = page('<div id="status">Loading</div>');
+it("waits for visible and hidden text or elements across frames with page.waitFor", async () =>
+{
+  const p = page("<div id=\"status\">Loading</div>");
   permitted.add(hostPattern("https://support.example"));
   await new SiteAccess().beginApproval("https://support.example", null);
   let polls = 0;
-  vi.mocked(chrome.scripting.executeScript).mockImplementation(((injection: { args: [PageCommand] }) => {
+  vi.mocked(chrome.scripting.executeScript).mockImplementation(((injection: { args: [PageCommand] }) =>
+  {
     polls++;
     if (polls === 2)
       p.document.getElementById("status")!.textContent = "Result 1 of 1";
@@ -452,8 +484,9 @@ it("waits for visible and hidden text or elements across frames with page.waitFo
   expect(await waitFor.run({ tabId: 7, text: "x", timeoutMs: 20_000 })).toMatchObject({ code: "tool_args_invalid" });
 });
 
-it("click with newTab opens the link in a background tab beside the page, like Ctrl+click, and leaves the page in place", async () => {
-  const p = page('<a href="/movies/42"><span>Movie 42</span></a><a href="mailto:x@support.example">Mail</a><button type="button">Play</button>');
+it("click with newTab opens the link in a background tab beside the page, like Ctrl+click, and leaves the page in place", async () =>
+{
+  const p = page("<a href=\"/movies/42\"><span>Movie 42</span></a><a href=\"mailto:x@support.example\">Mail</a><button type=\"button\">Play</button>");
   const navigate = vi.fn((event: Event) => event.preventDefault());
   p.document.querySelectorAll("a").forEach(link => link.addEventListener("click", navigate));
   const act = (selector: string, newTab = true) => p.execute(command({ operation: "act", locator: { selector }, action: "click", newTab }));

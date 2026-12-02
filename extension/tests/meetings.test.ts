@@ -21,7 +21,8 @@ it.each<[MeetingProvider, string, string]>([
   ["teams", "https://teams.microsoft.com/l/meetup-join/fixture?context=ignored", "teams.microsoft.com/l/meetup-join/fixture"],
   ["teams", "https://teams.cloud.microsoft/v2/#/meet/fixture", "teams.cloud.microsoft/v2/#/meet/fixture"],
   ["teams", "https://teams.microsoft.com/_#/CALL/fixture", "teams.microsoft.com/_#/CALL/fixture"],
-])("recognizes %s meeting URL %s", (provider, url, key) => {
+])("recognizes %s meeting URL %s", (provider, url, key) =>
+{
   expect(meetingKey(provider, url)).toBe(key);
 });
 
@@ -44,11 +45,13 @@ it.each<[MeetingProvider, string]>([
   ["teams", "https://teams.microsoft.com/v2/#/meeting/fixture"],
   ["teams", "https://teams.microsoft.com/?next=/meet/fixture"],
   ["teams", "https://teams.microsoft.com.evil.test/#/call/fixture"],
-])("rejects %s non-meeting URL %s", (provider, url) => {
+])("rejects %s non-meeting URL %s", (provider, url) =>
+{
   expect(meetingKey(provider, url)).toBeNull();
 });
 
-it("caps keys and titles and supplies stable types when optional tab metadata is absent", () => {
+it("caps keys and titles and supplies stable types when optional tab metadata is absent", () =>
+{
   const url = "https://teams.microsoft.com/#/meet/" + "a".repeat(400);
   expect(meetingsFromTabs("teams", [
     { id: 1, windowId: 2, url, title: "b".repeat(400), audible: true, lastAccessed: 123 },
@@ -61,7 +64,8 @@ it("caps keys and titles and supplies stable types when optional tab metadata is
   ]);
 });
 
-it("integrates registry, permission gate, tabs query and quiet logs for all meeting tools", async () => {
+it("integrates registry, permission gate, tabs query and quiet logs for all meeting tools", async () =>
+{
   const data: Record<string, unknown> = {};
   const storage = { get: () => Promise.resolve(structuredClone(data)), set: (value: Record<string, unknown>) => { Object.assign(data, value); return Promise.resolve(); } };
   const state = new ProfileState(storage);
@@ -74,8 +78,9 @@ it("integrates registry, permission gate, tabs query and quiet logs for all meet
   await state.setAgentAccess(true);
   const selected = tools.filter(tool => tool.section === "meetings");
   expect(selected.map(tool => tool.id)).toEqual(["meetings.web.googleMeet", "meetings.web.zoom", "meetings.web.teams"]);
-  await state.setEnabledTools(selected.map(tool => tool.id));
-  for (const tool of selected) {
+  await state.setGrants(selected.map(tool => tool.id));
+  for (const tool of selected)
+  {
     expect(tool.sensitive).toBe(false);
     expect(tool.pageScripts).toBeUndefined();
     expect(tool.acceptsFiles).toBeUndefined();
@@ -87,22 +92,25 @@ it("integrates registry, permission gate, tabs query and quiet logs for all meet
   }
   expect(query).toHaveBeenCalledTimes(3);
   expect(await log.read()).toEqual([]);
-  await state.setEnabledTools([]);
+  await state.setGrants([]);
   expect(await dispatch({ id: "denied", protocolVersion, op: "call", tool: selected[0].id, caller: "test" }))
     .toMatchObject({ ok: false, code: "tool_denied" });
   expect((await log.read()).map(row => row.outcome)).toEqual(["tool_denied"]);
   expect(query).toHaveBeenCalledTimes(3);
 
   const dom = new JSDOM(readFileSync(new URL("../options.html", import.meta.url), "utf8"), { url: "https://settings.test/options.html" });
-  try {
+  try
+  {
     const page = { profile: describeProfile(await state.read(), tools, "0.1.0"), sections, groups,
       connection: { state: "connected", error: "" }, log: await log.read() };
     const status = { connection: page.connection, facts: [], switches: {} };
     await mountSettings(dom.window.document, { sendMessage: vi.fn((request: { op?: string }) => Promise.resolve(request.op === "status" ? status : page)) } as unknown as Pick<typeof chrome.runtime, "sendMessage">, storage, { addListener: vi.fn() },
       { contains: permissions.contains, request: vi.fn(), remove: vi.fn() }, "register", { siteAccess: () => Promise.resolve(), debugAccess: () => Promise.resolve() });
-    expect(dom.window.document.querySelector('a[href="#meetings-web"] .name')?.textContent).toBe("Meetings");
-    expect(dom.window.document.querySelectorAll('#section-meetings-web [data-tool]')).toHaveLength(3);
-  } finally {
+    expect(dom.window.document.querySelector("a[href=\"#meetings-web\"] .name")?.textContent).toBe("Meetings");
+    expect(dom.window.document.querySelectorAll("#section-meetings-web [data-tool]")).toHaveLength(3);
+  }
+  finally
+  {
     dom.window.close();
   }
   const manifest = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8")) as { permissions?: string[]; optional_host_permissions?: string[] };

@@ -2,7 +2,8 @@ import type { BrowserTool, ToolResult } from "../../browserTool.ts";
 import { meetingsFromTabs } from "./meetingRules.ts";
 import type { MeetingProvider } from "./meetingRules.ts";
 
-async function readMeetings(provider: MeetingProvider, hosts: string[]): Promise<ToolResult> {
+async function readMeetings(provider: MeetingProvider, hosts: string[]): Promise<ToolResult>
+{
   return { ok: true, value: { meetings: meetingsFromTabs(provider, await chrome.tabs.query({ url: hosts })) } };
 }
 

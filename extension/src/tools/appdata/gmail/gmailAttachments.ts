@@ -9,11 +9,13 @@ type Saved = { id: string; name: string; state: "complete" | "in_progress" | "in
 
 // Gmail names come from the sender; keep them a plain file name inside the download folder.
 export const safeFileName = (name: string) => [...name]
-  .map(ch => ch.charCodeAt(0) <= 0x1f || '<>:"/\\|?*'.includes(ch) ? "_" : ch)
+  .map(ch => ch.charCodeAt(0) <= 0x1f || "<>:\"/\\|?*".includes(ch) ? "_" : ch)
   .join("").replace(/^[\s.]+|[\s.]+$/g, "").slice(0, 150) || "attachment";
 
-async function settle(id: number, deadline: number): Promise<Omit<Saved, "id" | "name">> {
-  for (;;) {
+async function settle(id: number, deadline: number): Promise<Omit<Saved, "id" | "name">>
+{
+  for (;;)
+  {
     const [item] = await chrome.downloads.search({ id });
     if (!item)
       return { state: "interrupted", path: null, bytes: null, error: "removed" };
@@ -30,14 +32,16 @@ export const gmailAttachments: BrowserTool = {
   title: "Gmail: save attachments of the open conversation",
   hosts: ["https://mail.google.com/*"],
   sensitive: false,
-  async run(args = {}) {
+  async run(args = {})
+  {
     const deadline = Date.now() + waitMs;
     const selection = conversationArgs(args);
     const ids = selection === null ? null : (args as Record<string, unknown>).ids;
     if (selection === null || Object.keys(args as object).some(key => !["account", "tabId", "threadId", "ids"].includes(key))
       || !(ids === undefined || Array.isArray(ids) && ids.length > 0 && ids.length <= 50 && ids.every(id => typeof id === "string" && idPattern.test(id))))
       return { ok: false, code: "tool_args_invalid", message: "Use no --args, or --args with account, tabId (a Gmail tab from page.tabs), threadId (from appdata.gmail.search, beside account or tabId) and ids (attachment ids from appdata.gmail.thread)." };
-    try {
+    try
+    {
       const tab = await conversationTab(selection);
       if ("ok" in tab)
         return tab;
@@ -51,14 +55,17 @@ export const gmailAttachments: BrowserTool = {
         return { ok: false, code: "tool_args_invalid", message: `The conversation has no attachment ${missing.join(", ")}; read appdata.gmail.thread for its ids.` };
       const folder = `browser-agent/gmail/${thread.threadId.replace(/^thread-[af]:/, "")}`;
       // All downloads start at once: one by one, a conversation with dozens of files outlasts the host's limit.
-      const downloads = await Promise.all(wanted.map(attachment => {
+      const downloads = await Promise.all(wanted.map(attachment =>
+      {
         const [th, attid] = attachment.id!.split(":");
         const url = `https://mail.google.com/mail/u/${tab.info.user}/?ui=2&ik=${tab.info.ik}&view=att&th=${th}&attid=${attid}&disp=safe&zw`;
         return chrome.downloads.download({ url, filename: `${folder}/${safeFileName(attachment.name)}`, conflictAction: "uniquify", saveAs: false });
       }));
       const saved: Saved[] = await Promise.all(wanted.map(async (attachment, index) => ({ id: attachment.id!, name: attachment.name, ...await settle(downloads[index], deadline) })));
       return { ok: true, value: { account: thread.account, tabId: thread.tabId, threadId: thread.threadId, subject: thread.subject, saved } };
-    } catch {
+    }
+    catch
+    {
       return { ok: false, code: "extension_error", message: "Could not save the Gmail attachments. Check the open Gmail tab and retry, or reload the extension." };
     }
   },

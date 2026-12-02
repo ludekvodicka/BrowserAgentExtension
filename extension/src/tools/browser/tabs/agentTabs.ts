@@ -3,14 +3,17 @@
 const key = (tabId: number) => `agentTab:${tabId}`;
 
 export const agentTabs = {
-  async record(tabId: number | undefined): Promise<void> {
+  async record(tabId: number | undefined): Promise<void>
+  {
     if (tabId !== undefined)
       await chrome.storage.session.set({ [key(tabId)]: true });
   },
-  async owns(tabId: number): Promise<boolean> {
+  async owns(tabId: number): Promise<boolean>
+  {
     return (await chrome.storage.session.get(key(tabId)))[key(tabId)] === true;
   },
-  async forget(tabId: number): Promise<void> {
+  async forget(tabId: number): Promise<void>
+  {
     await chrome.storage.session.remove(key(tabId));
   },
 };

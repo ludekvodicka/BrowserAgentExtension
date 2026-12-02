@@ -10,15 +10,19 @@ export type DebugStatus = { status: "approved"; until: number } | { status: "pen
 export const debugDurations = [10, 60] as const;
 const requestLifetime = 600_000;
 
-export class DebugAccess {
+export class DebugAccess
+{
   private queue: Promise<unknown>;
 
-  constructor() {
+  constructor()
+  {
     this.queue = Promise.resolve();
   }
 
-  private change<T>(update: (state: DebugState) => T): Promise<T> {
-    const result = this.queue.then(async () => {
+  private change<T>(update: (state: DebugState) => T): Promise<T>
+  {
+    const result = this.queue.then(async () =>
+    {
       const state = await this.read();
       const value = update(state);
       await chrome.storage.local.set({ debugAccess: state });
@@ -29,7 +33,8 @@ export class DebugAccess {
     return result;
   }
 
-  async read(): Promise<DebugState> {
+  async read(): Promise<DebugState>
+  {
     const { debugAccess } = await chrome.storage.local.get("debugAccess");
     const stored = (debugAccess ?? {}) as Partial<DebugState>;
     const now = Date.now();
@@ -40,7 +45,8 @@ export class DebugAccess {
     };
   }
 
-  status(state: DebugState): DebugStatus {
+  status(state: DebugState): DebugStatus
+  {
     if (state.grant)
       return { status: "approved", until: state.grant.until };
     else if (state.request)
@@ -48,15 +54,18 @@ export class DebugAccess {
     else return { status: "not_requested" };
   }
 
-  async check(): Promise<ToolFailure | void> {
+  async check(): Promise<ToolFailure | void>
+  {
     if (!(await this.read()).grant)
       return { ok: false, code: "permission_missing",
         message: "Debug access is not approved or has ended. Call debug.requestAccess with a reason and wait for the user to approve it in the Browser Agent popup." };
   }
 
   // Returns the current status and whether this call created a new request.
-  request(caller: string, reason: string, retry: boolean): Promise<{ status: DebugStatus; created: boolean }> {
-    return this.change(state => {
+  request(caller: string, reason: string, retry: boolean): Promise<{ status: DebugStatus; created: boolean }>
+  {
+    return this.change(state =>
+    {
       const request = state.request;
       if (state.grant || request?.status === "pending_approval" || request && !retry)
         return { status: this.status(state), created: false };
@@ -65,8 +74,10 @@ export class DebugAccess {
     });
   }
 
-  approve(id: string, minutes: number): Promise<void> {
-    return this.change(state => {
+  approve(id: string, minutes: number): Promise<void>
+  {
+    return this.change(state =>
+    {
       if (!debugDurations.some(duration => duration === minutes))
         throw new Error("Choose 10 minutes or 1 hour.");
       const request = state.request;
@@ -77,21 +88,26 @@ export class DebugAccess {
     });
   }
 
-  deny(id: string): Promise<void> {
-    return this.change(state => {
+  deny(id: string): Promise<void>
+  {
+    return this.change(state =>
+    {
       if (state.request?.id === id && state.request.status === "pending_approval")
         state.request.status = "denied";
     });
   }
 
-  revoke(): Promise<void> {
-    return this.change(state => {
+  revoke(): Promise<void>
+  {
+    return this.change(state =>
+    {
       state.grant = null;
     });
   }
 
   // "D" marks a pending debug request; it never replaces another badge such as "?" or "!".
-  async badge(state?: DebugState): Promise<void> {
+  async badge(state?: DebugState): Promise<void>
+  {
     const pending = (state ?? await this.read()).request?.status === "pending_approval";
     const current = await chrome.action.getBadgeText({});
     if (pending && current === "")

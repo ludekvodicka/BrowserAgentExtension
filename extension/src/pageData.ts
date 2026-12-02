@@ -10,12 +10,14 @@ export type StatusData = { connection: ConnectionStatus } & LiveStatus;
 export const sectionId = (group: ToolGroup) => `${group.section}-${group.id}`;
 export const switchKey = (group: ToolGroup, item: GroupSwitch) => `${sectionId(group)}-${item.id}`;
 
-export function formatTime(at: string): string {
+export function formatTime(at: string): string
+{
   const time = new Date(at);
   return Number.isNaN(time.getTime()) ? at : time.toLocaleString();
 }
 
-export function connectionText(status: ConnectionStatus): string {
+export function connectionText(status: ConnectionStatus): string
+{
   if (status.state === "connected")
     return "Connected";
   else if (status.state === "connecting")
@@ -25,7 +27,8 @@ export function connectionText(status: ConnectionStatus): string {
   else throw new Error("Unknown connection state.");
 }
 
-export function outcomeElement(document: Document, outcome: RequestLogEntry["outcome"]): HTMLSpanElement {
+export function outcomeElement(document: Document, outcome: RequestLogEntry["outcome"]): HTMLSpanElement
+{
   const node = document.createElement("span");
   node.className = outcome === "ok" ? "ok" : "refused";
   node.textContent = outcome;
@@ -38,7 +41,8 @@ export type PanelView = "waiting" | "settings";
 // A panel renderer gets its container and calls onRender after each render, so the page can count the [data-pending] rows.
 export type PanelMount = (container: HTMLElement, onRender: () => void) => Promise<void>;
 
-export function renderConnection(document: Document, status: ConnectionStatus): void {
+export function renderConnection(document: Document, status: ConnectionStatus): void
+{
   document.getElementById("header-text")!.textContent = connectionText(status);
   document.getElementById("header-dot")!.classList.toggle("on", status.state === "connected");
   const error = document.getElementById("error")!;

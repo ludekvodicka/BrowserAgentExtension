@@ -9,7 +9,8 @@ afterEach(() => windows.splice(0).forEach(dom => dom.window.close()));
 
 type Listener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => void;
 
-async function setup(options: { hash?: string; panels?: Record<string, PanelMount>; granted?: boolean } = {}) {
+async function setup(options: { hash?: string; panels?: Record<string, PanelMount>; granted?: boolean } = {})
+{
   const dom = new JSDOM(readFileSync(new URL("../options.html", import.meta.url), "utf8"), { url: `https://settings.test/options.html${options.hash ?? ""}` });
   windows.push(dom);
   const document = dom.window.document;
@@ -40,7 +41,8 @@ async function setup(options: { hash?: string; panels?: Record<string, PanelMoun
   return { dom, document, saved, runtime, permissions, status, visible, emit };
 }
 
-it("builds the sidebar from the registry sections and groups, with enabled counts, and no tab bar", async () => {
+it("builds the sidebar from the registry sections and groups, with enabled counts, and no tab bar", async () =>
+{
   const { document } = await setup();
   expect(document.querySelector("[role=tab]")).toBeNull();
   const links = [...document.querySelectorAll<HTMLAnchorElement>("#nav-links a")];
@@ -48,16 +50,18 @@ it("builds the sidebar from the registry sections and groups, with enabled count
   expect(links.map(link => link.querySelector(".name")!.textContent)).toEqual(["Profile and access", "Slack", "Page control", "Activity log"]);
   expect([...document.querySelectorAll("#nav-links h2")].map(node => node.textContent)).toEqual(["Overview", "App data", "Page control", "Activity"]);
   expect(links[1].querySelector(".count")!.textContent).toBe("1/2");
-  expect(links[2].querySelector(".count")!.textContent).toBe("1/3");
+  // Page control counts its two switch cards, and a partly enabled switch does not count.
+  expect(links[2].querySelector(".count")!.textContent).toBe("0/2");
   expect(links[3].querySelector(".badge")!.textContent).toBe("1 refused");
   expect([...document.querySelectorAll<HTMLOptionElement>("#nav-select option")].map(option => option.value)).toEqual(["profile", "appdata-slack", "page-control", "log"]);
   expect(document.getElementById("header-version")!.textContent).toBe(" · v0.7.0");
 });
 
-it("shows one section per hash, remembers it for the popup, and falls back to the profile", async () => {
+it("shows one section per hash, remembers it for the popup, and falls back to the profile", async () =>
+{
   const { dom, document, saved, visible } = await setup({ hash: "#page-control" });
   expect(visible()).toEqual(["section-page-control"]);
-  expect(document.querySelector('a[href="#page-control"]')!.getAttribute("aria-current")).toBe("page");
+  expect(document.querySelector("a[href=\"#page-control\"]")!.getAttribute("aria-current")).toBe("page");
   await vi.waitFor(() => expect(saved.settingsSection).toBe("page-control"));
   dom.window.location.hash = "#log";
   await vi.waitFor(() => expect(visible()).toEqual(["section-log"]));
@@ -70,9 +74,10 @@ it("shows one section per hash, remembers it for the popup, and falls back to th
   await vi.waitFor(() => expect(visible()).toEqual(["section-appdata-slack"]));
 });
 
-it("saves a per-tool choice and a group switch, and keeps a tool off when its site permission is declined", async () => {
+it("saves a per-tool choice and a group switch, and keeps a tool off when its site permission is declined", async () =>
+{
   const { document, saved, permissions } = await setup({ hash: "#appdata-slack" });
-  const cookies = document.querySelector<HTMLInputElement>('[data-tool="slack.cookies"]')!;
+  const cookies = document.querySelector<HTMLInputElement>("[data-tool=\"slack.cookies\"]")!;
   expect(document.getElementById("section-appdata-slack")!.textContent).toContain("https://*.slack.com/*");
   cookies.click();
   expect(permissions.request).toHaveBeenCalledTimes(1);
@@ -84,12 +89,35 @@ it("saves a per-tool choice and a group switch, and keeps a tool off when its si
   await vi.waitFor(() => expect(saved.enabledTools).toEqual(["slack.api", "page.read", "page.act"]));
   await vi.waitFor(() => expect(page.disabled).toBe(false));
   expect(page.checked).toBe(true);
-  expect(document.querySelector('a[href="#page-control"] .count')!.textContent).toBe("2/3");
+  expect(document.querySelector("a[href=\"#page-control\"] .count")!.textContent).toBe("1/2");
 });
 
-it("renders switch cards with their tools as chips and the live line the status gives for a switch", async () => {
+it("allows a whole group with one switch and one site prompt, and redraws the rows, cards and count", async () =>
+{
+  const { document, saved, permissions } = await setup({ hash: "#appdata-slack", granted: true });
+  const slack = document.querySelector<HTMLInputElement>("[data-all=appdata-slack]")!;
+  expect(slack.indeterminate).toBe(true);
+  expect(slack.closest(".card")!.textContent).toContain("Sites: https://*.slack.com/*");
+  slack.click();
+  expect(permissions.request).toHaveBeenCalledExactlyOnceWith({ origins: ["https://*.slack.com/*"] });
+  await vi.waitFor(() => expect(saved.grantedUnits).toEqual(["appdata-slack"]));
+  await vi.waitFor(() => expect(slack.disabled).toBe(false));
+  expect(saved.enabledTools).toEqual(["slack.api", "page.read", "slack.cookies"]);
+  expect(slack.checked).toBe(true);
+  expect(document.querySelector<HTMLInputElement>("[data-tool=\"slack.cookies\"]")!.checked).toBe(true);
+  expect(document.querySelector("a[href=\"#appdata-slack\"] .count")!.textContent).toBe("2/2");
+  const page = document.querySelector<HTMLInputElement>("[data-all=page-control]")!;
+  page.click();
+  await vi.waitFor(() => expect(saved.grantedUnits).toEqual(["appdata-slack", "page-control-page", "page-control-trusted"]));
+  await vi.waitFor(() => expect(page.disabled).toBe(false));
+  expect([...document.querySelectorAll<HTMLInputElement>("[data-switch]")].map(toggle => toggle.checked)).toEqual([true, true]);
+  expect(document.querySelector("a[href=\"#page-control\"] .count")!.textContent).toBe("2/2");
+});
+
+it("renders switch cards with their tools as chips and the live line the status gives for a switch", async () =>
+{
   const { document } = await setup({ hash: "#page-control" });
-  const cards = [...document.querySelectorAll("#section-page-control .card")];
+  const cards = [...document.querySelectorAll("#section-page-control .card:not(.all)")];
   expect(cards).toHaveLength(2);
   expect([...cards[0].querySelectorAll(".chip")].map(chip => chip.textContent)).toEqual(["page.read tool", "page.act tool"]);
   expect(cards[0].textContent).toContain("Only on approved sites.");
@@ -101,20 +129,23 @@ it("renders switch cards with their tools as chips and the live line the status 
   expect(live.textContent).toBe("Debugger: attached to 1 tab · working");
 });
 
-it("mounts the group's panel inside its section and badges pending rows in the sidebar", async () => {
-  const panels: Record<string, PanelMount> = { siteAccess: (container, onRender) => {
-    container.innerHTML = '<table><tr data-pending="site"><td>https://support.example</td></tr></table>';
+it("mounts the group's panel inside its section and badges pending rows in the sidebar", async () =>
+{
+  const panels: Record<string, PanelMount> = { siteAccess: (container, onRender) =>
+  {
+    container.innerHTML = "<table><tr data-pending=\"site\"><td>https://support.example</td></tr></table>";
     onRender();
     return Promise.resolve();
   } };
   const { document } = await setup({ panels });
   expect(document.querySelector("#section-page-control [data-panel=siteAccess]")!.textContent).toContain("https://support.example");
-  const badge = document.querySelector<HTMLElement>('a[href="#page-control"] .badge')!;
+  const badge = document.querySelector<HTMLElement>("a[href=\"#page-control\"] .badge")!;
   expect(badge.hidden).toBe(false);
   expect(badge.textContent).toBe("1");
 });
 
-it("filters the activity log by tool, caller and result, follows storage changes and clears it", async () => {
+it("filters the activity log by tool, caller and result, follows storage changes and clears it", async () =>
+{
   const { dom, document, runtime, emit } = await setup({ hash: "#log" });
   const rows = () => [...document.querySelectorAll("#log-rows tr")].map(row => [...row.querySelectorAll("td")].slice(1).map(cell => cell.textContent).join(" "));
   expect(rows()).toEqual(["slack.api slack-sync ok", "page.input claude tool_denied", "page.read claude ok"]);
@@ -125,16 +156,16 @@ it("filters the activity log by tool, caller and result, follows storage changes
   caller.value = "claude";
   caller.dispatchEvent(new dom.window.Event("change"));
   expect(rows()).toEqual(["page.input claude tool_denied", "page.read claude ok"]);
-  document.querySelector<HTMLButtonElement>('[data-outcome="refused"]')!.click();
+  document.querySelector<HTMLButtonElement>("[data-outcome=\"refused\"]")!.click();
   expect(rows()).toEqual(["page.input claude tool_denied"]);
-  expect(document.querySelector('[data-outcome="refused"]')!.getAttribute("aria-pressed")).toBe("true");
+  expect(document.querySelector("[data-outcome=\"refused\"]")!.getAttribute("aria-pressed")).toBe("true");
   emit({ requestLog: { newValue: [{ at: "2026-01-01T11:00:00Z", tool: "page.act", caller: "claude", outcome: "permission_missing" }] } });
   expect(rows()).toEqual(["page.act claude permission_missing"]);
   expect(document.getElementById("log-count")!.textContent).toBe("1 shown · 1 of 200 kept");
   emit({ requestLog: { newValue: [{ at: "2026-01-01T12:00:00Z", tool: "slack.api", caller: "slack-sync", outcome: "ok" }] } });
   expect(caller.value).toBe("");
   expect(document.getElementById("log-rows")!.textContent).toBe("No request matches the filters.");
-  document.querySelector<HTMLButtonElement>('[data-outcome="all"]')!.click();
+  document.querySelector<HTMLButtonElement>("[data-outcome=\"all\"]")!.click();
   expect(rows()).toEqual(["slack.api slack-sync ok"]);
   document.getElementById("log-clear")!.click();
   await vi.waitFor(() => expect(document.getElementById("message")!.textContent).toBe("Request log cleared."));
@@ -142,7 +173,8 @@ it("filters the activity log by tool, caller and result, follows storage changes
   expect(document.getElementById("log-rows")!.textContent).toBe("No requests yet.");
 });
 
-it("saves the profile label and Agent access, and follows an Agent access change made in the popup", async () => {
+it("saves the profile label and Agent access, and follows an Agent access change made in the popup", async () =>
+{
   const { dom, document, saved, emit } = await setup();
   const label = document.getElementById("profile-label") as HTMLInputElement;
   label.value = " work ";

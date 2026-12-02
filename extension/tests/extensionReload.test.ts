@@ -3,7 +3,8 @@ import { extensionReload } from "../src/tools/browser/extension/extensionReload.
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-it("answers with the running version first and reloads the extension after the answer left", async () => {
+it("answers with the running version first and reloads the extension after the answer left", async () =>
+{
   vi.useFakeTimers();
   const reload = vi.fn();
   vi.stubGlobal("chrome", { runtime: { getManifest: () => ({ version: "0.7.0" }), reload } });

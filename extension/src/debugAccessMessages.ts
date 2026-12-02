@@ -1,10 +1,12 @@
 import { isRecord } from "../../shared/protocol.ts";
 import { debugAccess } from "./tools/debug/debugAccess.ts";
 
-export async function debugAccessMessage(request: unknown) {
+export async function debugAccessMessage(request: unknown)
+{
   if (!isRecord(request))
     throw new Error("Invalid debug access request.");
-  switch (request.action) {
+  switch (request.action)
+  {
     case "read": break;
     case "approve":
       if (typeof request.id !== "string" || typeof request.minutes !== "number")

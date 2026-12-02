@@ -10,7 +10,8 @@ afterEach(() => vi.unstubAllGlobals());
 const cookie = (sameSite: chrome.cookies.Cookie["sameSite"], session: boolean, name = "d"): chrome.cookies.Cookie => ({ name, value: "made-up-fixture",
   domain: ".slack.com", path: "/", secure: true, httpOnly: true, hostOnly: false, sameSite, session, expirationDate: 1234567890, storeId: "0" });
 
-it("reads only Slack and maps all SameSite values and session expiry to Playwright", async () => {
+it("reads only Slack and maps all SameSite values and session expiry to Playwright", async () =>
+{
   const getAll = vi.fn(() => Promise.resolve([cookie("no_restriction", true), cookie("lax", false, "fixture1"), cookie("strict", false, "fixture2"), cookie("unspecified", false, "fixture3")]));
   vi.stubGlobal("chrome", { cookies: { getAll } });
   const result = await slackCookies.run(undefined);
@@ -21,12 +22,14 @@ it("reads only Slack and maps all SameSite values and session expiry to Playwrig
   ] });
 });
 
-it("missing d cookie gives a sign-in instruction and no value", async () => {
+it("missing d cookie gives a sign-in instruction and no value", async () =>
+{
   vi.stubGlobal("chrome", { cookies: { getAll: () => Promise.resolve([cookie("lax", false, "fixture")]) } });
   expect(await slackCookies.run(undefined)).toEqual({ ok: false, code: "not_signed_in", message: "Sign in to Slack in this browser profile, then request the tool again." });
 });
 
-it("real registry is described, denied before reading cookies, then allowed without logging values", async () => {
+it("real registry is described, denied before reading cookies, then allowed without logging values", async () =>
+{
   const getAll = vi.fn(() => Promise.resolve([cookie("lax", true)]));
   vi.stubGlobal("chrome", { cookies: { getAll } });
   const data: Record<string, unknown> = {};
@@ -69,7 +72,7 @@ it("real registry is described, denied before reading cookies, then allowed with
   const request = { id: "call", op: "call" as const, protocolVersion, tool: slackCookies.id, caller: "fixture" };
   expect(await dispatch(request)).toMatchObject({ code: "tool_denied" });
   expect(getAll).not.toHaveBeenCalled();
-  await state.setEnabledTools([slackCookies.id]);
+  await state.setGrants([slackCookies.id]);
   expect(await dispatch(request)).toMatchObject({ ok: true });
   expect(getAll).toHaveBeenCalledTimes(1);
   expect(JSON.stringify(await log.read())).not.toContain("made-up-fixture");

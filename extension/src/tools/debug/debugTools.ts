@@ -10,7 +10,8 @@ const metadata = { section: "debug", group: "console", hosts: [], sensitive: fal
 
 export const debugRequestAccess: BrowserTool = {
   ...metadata, id: "debug.requestAccess", title: "Ask for time-limited debug access",
-  async run(args, _files, context) {
+  async run(args, _files, context)
+  {
     if (!isRecord(args) || Object.keys(args).some(key => !["reason", "retry"].includes(key))
       || typeof args.reason !== "string" || !args.reason.trim() || args.reason.length > 500
       || args.retry !== undefined && typeof args.retry !== "boolean")
@@ -25,7 +26,8 @@ export const debugRequestAccess: BrowserTool = {
 export const debugChrome: BrowserTool = {
   ...metadata, id: "debug.chrome", title: "Call extension APIs (chrome.*) while debug access is approved",
   checkAccess: () => debugAccess.check(),
-  async run(args) {
+  async run(args)
+  {
     if (!isRecord(args) || Object.keys(args).some(key => !["api", "args"].includes(key)) || typeof args.api !== "string"
       || !/^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)+$/.test(args.api) || args.args !== undefined && (!Array.isArray(args.args) || args.args.length > 10))
       return invalid("Supply api such as \"tabs.query\" and optional args, an array of at most 10 JSON arguments.");
@@ -39,14 +41,20 @@ export const debugChrome: BrowserTool = {
     if (typeof method !== "function")
       return invalid(`chrome.${args.api} is not a function in this profile's extension.`);
     let result: unknown;
-    try {
+    try
+    {
       result = await method.apply(owner, args.args ?? []);
-    } catch (error) {
+    }
+    catch (error)
+    {
       return invalid(`chrome.${args.api} failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 500)}`);
     }
-    try {
+    try
+    {
       return { ok: true, value: { api: args.api, result: result === undefined ? null : (JSON.parse(JSON.stringify(result)) as unknown) } };
-    } catch {
+    }
+    catch
+    {
       return invalid(`chrome.${args.api} returned a value that is not JSON.`);
     }
   },
@@ -56,27 +64,36 @@ export const debugChrome: BrowserTool = {
 export const debugEvaluate: BrowserTool = {
   ...metadata, id: "debug.evaluate", title: "Run JavaScript in a tab while debug access is approved", sensitive: true,
   checkAccess: () => debugAccess.check(),
-  async run(args) {
+  async run(args)
+  {
     if (!isRecord(args) || Object.keys(args).some(key => !["tabId", "expression"].includes(key)) || !Number.isSafeInteger(args.tabId)
       || typeof args.expression !== "string" || !args.expression.trim() || args.expression.length > 100_000)
       return invalid("Supply tabId and expression, JavaScript of 1 to 100,000 characters; its last value is returned, a promise awaited.");
     // Manifest V3 runs no string code, so the expression goes through the Chrome DevTools Protocol of an attached debugger.
     const target = { tabId: args.tabId as number };
-    try {
+    try
+    {
       await chrome.debugger.attach(target, "1.3");
-    } catch (error) {
+    }
+    catch (error)
+    {
       return invalid(`Could not attach the debugger to tab ${target.tabId}: ${(error instanceof Error ? error.message : String(error)).slice(0, 500)}`);
     }
-    try {
+    try
+    {
       const response = await chrome.debugger.sendCommand(target, "Runtime.evaluate",
         { expression: args.expression, returnByValue: true, awaitPromise: true, userGesture: true, timeout: 10_000 }) as
         { result: { type: string; value?: unknown; description?: string }; exceptionDetails?: { text: string; exception?: { description?: string } } };
       if (response.exceptionDetails)
         return invalid(`The expression threw: ${(response.exceptionDetails.exception?.description ?? response.exceptionDetails.text).slice(0, 2000)}`);
       return { ok: true, value: { tabId: target.tabId, type: response.result.type, result: response.result.value ?? response.result.description ?? null } };
-    } catch (error) {
+    }
+    catch (error)
+    {
       return invalid(`Runtime.evaluate failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 500)}`);
-    } finally {
+    }
+    finally
+    {
       await chrome.debugger.detach(target).catch(() => {});
     }
   },

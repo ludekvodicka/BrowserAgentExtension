@@ -1,11 +1,13 @@
 import { isRecord } from "../../shared/protocol.ts";
 import { siteAccess, webOrigin } from "./tools/page/siteAccess.ts";
 
-export async function siteAccessMessage(request: unknown) {
+export async function siteAccessMessage(request: unknown)
+{
   if (!isRecord(request))
     throw new Error("Invalid site access request.");
   const origin = webOrigin(request.origin);
-  switch (request.action) {
+  switch (request.action)
+  {
     case "read": break;
     case "approve-start":
       if (!origin || origin !== request.origin || !(typeof request.id === "string" || request.id === null))

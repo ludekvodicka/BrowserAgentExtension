@@ -27,7 +27,8 @@ const macCommands: Record<string, string> = { "Meta+a": "selectAll", "Meta+c": "
 export const keyPattern = new RegExp(`^(?:(?:Control|Alt|Shift|Meta)\\+)*(?:${Object.keys(namedKeys).join("|")}|[^+\\s]|\\+)$`);
 
 // "Control+Shift+E" becomes modifier downs, the key's down and up, then modifier ups in reverse order.
-export function keyEvents(combo: string, platform: Platform): KeyEvent[] | null {
+export function keyEvents(combo: string, platform: Platform): KeyEvent[] | null
+{
   if (!keyPattern.test(combo))
     return null;
   const parts = combo.endsWith("++") ? [...combo.slice(0, -2).split("+").filter(Boolean), "+"] : combo.split("+");
@@ -38,7 +39,8 @@ export function keyEvents(combo: string, platform: Platform): KeyEvent[] | null 
   const order = (["Control", "Alt", "Shift", "Meta"] as const).filter(modifier => held.includes(modifier));
   const events: KeyEvent[] = [];
   let modifiers = 0;
-  for (const modifier of order) {
+  for (const modifier of order)
+  {
     modifiers |= modifierKeys[modifier].bit;
     events.push({ type: "rawKeyDown", modifiers, key: modifier, code: modifierKeys[modifier].code, windowsVirtualKeyCode: modifierKeys[modifier].keyCode });
   }
@@ -48,20 +50,27 @@ export function keyEvents(combo: string, platform: Platform): KeyEvent[] | null 
   let code: string;
   let keyCode: number | undefined;
   let text: string | undefined;
-  if (named) {
+  if (named)
+  {
     key = name === "Space" ? " " : name;
     ({ code, keyCode, text } = named);
-  } else if (/^[a-z]$/i.test(name)) {
+  }
+  else if (/^[a-z]$/i.test(name))
+  {
     key = shift ? name.toUpperCase() : name.toLowerCase();
     code = `Key${name.toUpperCase()}`;
     keyCode = name.toUpperCase().charCodeAt(0);
     text = key;
-  } else if (/^\d$/.test(name)) {
+  }
+  else if (/^\d$/.test(name))
+  {
     key = name;
     code = `Digit${name}`;
     keyCode = 48 + Number(name);
     text = key;
-  } else {
+  }
+  else
+  {
     key = name;
     code = "";
     text = name;
@@ -73,7 +82,8 @@ export function keyEvents(combo: string, platform: Platform): KeyEvent[] | null 
   const main = { modifiers, key, code, ...(keyCode === undefined ? {} : { windowsVirtualKeyCode: keyCode }) };
   events.push({ type: text ? "keyDown" : "rawKeyDown", ...main, ...(text ? { text, unmodifiedText: text } : {}), ...(command ? { commands: [command] } : {}) });
   events.push({ type: "keyUp", ...main });
-  for (const modifier of [...order].reverse()) {
+  for (const modifier of [...order].reverse())
+  {
     modifiers &= ~modifierKeys[modifier].bit;
     events.push({ type: "keyUp", modifiers, key: modifier, code: modifierKeys[modifier].code, windowsVirtualKeyCode: modifierKeys[modifier].keyCode });
   }
@@ -81,9 +91,11 @@ export function keyEvents(combo: string, platform: Platform): KeyEvent[] | null 
 }
 
 // Text goes in as IME commits; each line break becomes a real Enter key press between them.
-export function typingSteps(text: string, platform: Platform): ({ insert: string } | { keys: KeyEvent[] })[] {
+export function typingSteps(text: string, platform: Platform): ({ insert: string } | { keys: KeyEvent[] })[]
+{
   const steps: ({ insert: string } | { keys: KeyEvent[] })[] = [];
-  text.replace(/\r\n?/g, "\n").split("\n").forEach((line, index) => {
+  text.replace(/\r\n?/g, "\n").split("\n").forEach((line, index) =>
+  {
     if (index)
       steps.push({ keys: keyEvents("Enter", platform)! });
     if (line)
@@ -96,12 +108,14 @@ export const mouseButtons = { left: 1, right: 2, middle: 4 } as const;
 export type MouseButton = keyof typeof mouseButtons;
 
 // Width and height from the start-of-frame segment of a JPEG, so a screenshot can be related to page coordinates.
-export function jpegSize(base64: string): { width: number; height: number } | null {
+export function jpegSize(base64: string): { width: number; height: number } | null
+{
   const head = base64.slice(0, 16_000);
   const bytes = Uint8Array.from(atob(head.slice(0, head.length - head.length % 4)), char => char.charCodeAt(0));
   if (bytes[0] !== 0xff || bytes[1] !== 0xd8)
     return null;
-  for (let index = 2; index + 8 < bytes.length && bytes[index] === 0xff;) {
+  for (let index = 2; index + 8 < bytes.length && bytes[index] === 0xff;)
+  {
     const marker = bytes[index + 1];
     if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker))
       return { height: bytes[index + 5] << 8 | bytes[index + 6], width: bytes[index + 7] << 8 | bytes[index + 8] };
@@ -111,7 +125,8 @@ export function jpegSize(base64: string): { width: number; height: number } | nu
 }
 
 // Width and height from the IHDR chunk of a PNG.
-export function pngSize(base64: string): { width: number; height: number } | null {
+export function pngSize(base64: string): { width: number; height: number } | null
+{
   if (base64.length < 32)
     return null;
   const bytes = Uint8Array.from(atob(base64.slice(0, 32)), char => char.charCodeAt(0));

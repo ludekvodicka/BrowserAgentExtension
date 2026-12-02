@@ -7,22 +7,27 @@ export type GmailComposeResult = { kind: "filled"; attached: { name: string; sho
 // With `from`, it replies to the latest message of that sender through the message's own reply button; with
 // `replaceDraft` it first discards the open draft replies to that sender below that message.
 export async function gmailComposePage(reply: "reply" | "replyAll" | null, body: string | null, files: { name: string; data: string }[],
-  from: string | null = null, replaceDraft = false): Promise<GmailComposeResult> {
-  const wait = async <T>(find: () => T | null | undefined, ms: number): Promise<T | null> => {
+  from: string | null = null, replaceDraft = false): Promise<GmailComposeResult>
+  {
+  const wait = async <T>(find: () => T | null | undefined, ms: number): Promise<T | null> =>
+  {
     const end = Date.now() + ms;
-    for (;;) {
+    for (;;)
+    {
       const found = find();
       if (found || Date.now() >= end)
         return found ?? null;
       await new Promise(resolve => setTimeout(resolve, 100));
     }
   };
-  const press = (element: Element) => {
+  const press = (element: Element) =>
+  {
     for (const type of ["mousedown", "mouseup", "click"])
       element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
   };
   const editors = () => [...document.querySelectorAll<HTMLElement>("div[contenteditable='true'][role='textbox']")].filter(element => element.checkVisibility());
-  const replyFromSender = async (sender: string): Promise<{ editor: HTMLElement | null; discarded: number } | GmailComposeResult> => {
+  const replyFromSender = async (sender: string): Promise<{ editor: HTMLElement | null; discarded: number } | GmailComposeResult> =>
+  {
     // Each message of the open conversation is a list item whose first address element is its sender.
     const target = sender.toLowerCase();
     const message = () => [...document.querySelectorAll<HTMLElement>("[role='main'] [role='listitem']")]
@@ -35,12 +40,14 @@ export async function gmailComposePage(reply: "reply" | "replyAll" | null, body:
     if (!item)
       return { kind: "no_message" };
     let discarded = 0;
-    if (replaceDraft) {
+    if (replaceDraft)
+    {
       // An open draft reply is a region inside the message it answers, with its recipients as [email] elements (div.afV chips
       // when expanded) and Gmail's discard button div.oh, whose label depends on the display language.
       const drafts = [...item.querySelectorAll<HTMLElement>("[role='region']")].filter(region => region.querySelector("[contenteditable='true'][role='textbox']")
         && [...region.querySelectorAll("[email], div.afV")].some(element => (element.getAttribute("email") ?? element.getAttribute("data-hovercard-id") ?? "").toLowerCase() === target));
-      for (const region of drafts) {
+      for (const region of drafts)
+      {
         const discard = region.querySelector<HTMLElement>("[role='button'].oh");
         if (!discard)
           return { kind: "no_discard" };
@@ -68,7 +75,8 @@ export async function gmailComposePage(reply: "reply" | "replyAll" | null, body:
     // The reply's recipients are chips (div.afV, address in data-hovercard-id) above its body, hidden while collapsed;
     // the nearest ancestor of the body that holds chips is that reply's own recipient area.
     // Gmail adds the chips a moment after the body appears, so they are awaited.
-    const recipients = () => {
+    const recipients = () =>
+    {
       let scope: HTMLElement | null = opened;
       while (scope && !scope.querySelector("div.afV"))
         scope = scope.parentElement;
@@ -78,7 +86,8 @@ export async function gmailComposePage(reply: "reply" | "replyAll" | null, body:
       return { kind: "other_recipient" };
     return { editor: opened, discarded };
   };
-  const attachFiles = async (target: HTMLElement, discarded: number): Promise<GmailComposeResult> => {
+  const attachFiles = async (target: HTMLElement, discarded: number): Promise<GmailComposeResult> =>
+  {
     // Each compose window has its own attach button with command="Files"; pressing it makes Gmail create the file input it reads.
     let root: HTMLElement | null = target;
     while (root && !root.querySelector("div[command='Files']"))
@@ -93,7 +102,8 @@ export async function gmailComposePage(reply: "reply" | "replyAll" | null, body:
     if (!input)
       return { kind: "no_file_input" };
     const transfer = new DataTransfer();
-    for (const file of files) {
+    for (const file of files)
+    {
       const binary = atob(file.data);
       const bytes = new Uint8Array(binary.length);
       for (let i = 0; i < binary.length; i++)
@@ -108,13 +118,16 @@ export async function gmailComposePage(reply: "reply" | "replyAll" | null, body:
   };
   let editor: HTMLElement | null;
   let discarded = 0;
-  if (reply && from) {
+  if (reply && from)
+  {
     const opened = await replyFromSender(from);
     if ("kind" in opened)
       return opened;
     editor = opened.editor;
     discarded = opened.discarded;
-  } else if (reply) {
+  }
+  else if (reply)
+  {
     // The reply links below the open conversation keep these class names in every display language.
     const link = [...document.querySelectorAll(reply === "reply" ? "span.ams.bkH" : "span.ams.bkI")].filter(element => element.checkVisibility()).at(-1);
     if (!link)
@@ -122,17 +135,20 @@ export async function gmailComposePage(reply: "reply" | "replyAll" | null, body:
     const before = new Set(editors());
     press(link);
     editor = await wait(() => editors().find(element => !before.has(element)), 4000);
-  } else editor = await wait(() => editors()[0], 8000);
+  }
+  else editor = await wait(() => editors()[0], 8000);
   if (!editor)
     return { kind: "no_compose" };
-  if (body) {
+  if (body)
+  {
     editor.focus();
     const range = document.createRange();
     range.setStart(editor, 0);
     range.collapse(true);
     getSelection()?.removeAllRanges();
     getSelection()?.addRange(range);
-    body.split("\n").forEach((line, index) => {
+    body.split("\n").forEach((line, index) =>
+    {
       if (index)
         document.execCommand("insertLineBreak");
       if (line)
