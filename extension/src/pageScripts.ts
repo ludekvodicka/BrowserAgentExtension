@@ -33,7 +33,7 @@ export class PageScripts
     const wanted: PageScript[] = [];
     for (const tool of this.tools)
       if (tool.pageScripts?.length && enabledTools.includes(tool.id) && await this.permissions.contains({ origins: tool.hosts }))
-        wanted.push(...tool.pageScripts);
+        wanted.push(...tool.pageScripts.filter(script => !wanted.some(item => item.id === script.id)));
     const registered = await this.scripting.getRegisteredContentScripts();
     const stale = registered.filter(script => !wanted.some(item => item.id === script.id)).map(script => script.id);
     if (stale.length)

@@ -2,7 +2,9 @@ import { base64ByteLength, maxFileBytes, maxMessageBytes, protocolVersion } from
 import type { ErrorCode, ProfileInfo, RelayRequest, RelayResponse } from "../../shared/protocol.ts";
 import type { ProfileState, ProfileStateData } from "./profileState.ts";
 import type { RequestLog } from "./requestLog.ts";
-import type { BrowserTool } from "./tools/browserTool.ts";
+import type { BrowserTool, ToolGroup, ToolSection } from "./tools/browserTool.ts";
+
+export type ToolCatalog = { sections: readonly ToolSection[]; groups: readonly ToolGroup[] };
 
 export function describeProfile(state: ProfileStateData, tools: readonly BrowserTool[], extensionVersion: string): ProfileInfo
 {
@@ -11,8 +13,23 @@ export function describeProfile(state: ProfileStateData, tools: readonly Browser
       hosts: tool.hosts, sensitive: tool.sensitive, enabled: state.enabledTools.includes(tool.id) })) };
 }
 
+// Names what the user turns on in the settings page: the group switch that holds the tool, else "Allow all of <group>".
+export function approvalHint(tool: BrowserTool, catalog: ToolCatalog): string
+{
+  const group = catalog.groups.find(item => item.section === tool.section && item.id === tool.group);
+  if (!group)
+    return `Enable ${tool.title} in this profile's Browser Agent settings.`;
+  const section = catalog.sections.find(item => item.id === group.section)?.title ?? group.section;
+  const place = section === group.title ? group.title : `${section} > ${group.title}`;
+  const item = group.switches?.find(entry => entry.tools.includes(tool.id));
+  const choice = item ? `"${item.title}"` : `"Allow all of ${group.title}" (or only "${tool.title}")`;
+  return `Turn on ${choice} in the ${place} section of this profile's Browser Agent settings.`;
+}
+
+// catalog is optional so a caller that drives tools without registry groups keeps working; such a tool is named by its title.
 export function createDispatcher(state: ProfileState, log: RequestLog, tools: readonly BrowserTool[],
-  permissions: Pick<typeof chrome.permissions, "contains">, action: Pick<typeof chrome.action, "setBadgeText">, version: string)
+  permissions: Pick<typeof chrome.permissions, "contains">, action: Pick<typeof chrome.action, "setBadgeText">, version: string,
+  catalog: ToolCatalog = { sections: [], groups: [] })
   {
   return async (request: RelayRequest): Promise<RelayResponse> =>
   {
@@ -49,7 +66,7 @@ export function createDispatcher(state: ProfileState, log: RequestLog, tools: re
       if (!tool)
         return refuse("tool_unknown", "This tool is not installed. Update the extension or select a listed tool.");
       if (!current.enabledTools.includes(tool.id))
-        return refuse("tool_denied", `Enable ${tool.title} in this profile's Browser Agent settings.`);
+        return refuse("tool_denied", approvalHint(tool, catalog));
       try
       {
         const permitted = !tool.hosts.length || await permissions.contains({ origins: tool.hosts });
@@ -58,7 +75,7 @@ export function createDispatcher(state: ProfileState, log: RequestLog, tools: re
         if (!current.agentAccess)
           return refuse("access_off", "Turn on Agent access in this profile's Browser Agent popup.");
         if (!current.enabledTools.includes(tool.id))
-          return refuse("tool_denied", `Enable ${tool.title} in this profile's Browser Agent settings.`);
+          return refuse("tool_denied", approvalHint(tool, catalog));
         if (!permitted)
           return refuse("permission_missing", `Enable ${tool.title} again and allow its site permission in Browser Agent settings.`);
         if (request.files?.length && !tool.acceptsFiles)

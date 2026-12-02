@@ -26,7 +26,7 @@ async function setup(options: { hash?: string; panels?: Record<string, PanelMoun
           { id: "trusted", title: "Allow trusted input", tools: ["page.input"], note: "Debugger bar." }] }],
     connection: { state: "connected", error: "" },
     log: [{ at: "2026-01-01T10:00:00Z", tool: "page.read", caller: "claude", outcome: "ok" }, { at: "2026-01-01T10:00:01Z", tool: "page.input", caller: "claude", outcome: "tool_denied" },
-      { at: "2026-01-01T10:00:02Z", tool: "slack.api", caller: "slack-sync", outcome: "ok" }] };
+      { at: "2026-01-01T10:00:02Z", tool: "slack.api", caller: "slack-sync", outcome: "ok" }, { at: "2026-01-01T10:00:03Z", tool: "page.act", caller: "claude", outcome: "tool_args_invalid" }] };
   const status: StatusData = { connection: data.connection, facts: [], switches: { "page-control-trusted": "Debugger: attached to 1 tab · working" } };
   const saved: Record<string, unknown> = { instanceId: profile.instanceId, enabledTools: ["slack.api", "page.read"] };
   const storage = { get: vi.fn(() => Promise.resolve(structuredClone(saved))), set: vi.fn((value: Record<string, unknown>) => { Object.assign(saved, value); return Promise.resolve(); }) };
@@ -52,6 +52,7 @@ it("builds the sidebar from the registry sections and groups, with enabled count
   expect(links[1].querySelector(".count")!.textContent).toBe("1/2");
   // Page control counts its two switch cards, and a partly enabled switch does not count.
   expect(links[2].querySelector(".count")!.textContent).toBe("0/2");
+  // The tool_args_invalid entry is an agent error and does not count as refused.
   expect(links[3].querySelector(".badge")!.textContent).toBe("1 refused");
   expect([...document.querySelectorAll<HTMLOptionElement>("#nav-select option")].map(option => option.value)).toEqual(["profile", "appdata-slack", "page-control", "log"]);
   expect(document.getElementById("header-version")!.textContent).toBe(" · v0.7.0");
@@ -148,14 +149,17 @@ it("filters the activity log by tool, caller and result, follows storage changes
 {
   const { dom, document, runtime, emit } = await setup({ hash: "#log" });
   const rows = () => [...document.querySelectorAll("#log-rows tr")].map(row => [...row.querySelectorAll("td")].slice(1).map(cell => cell.textContent).join(" "));
-  expect(rows()).toEqual(["slack.api slack-sync ok", "page.input claude tool_denied", "page.read claude ok"]);
-  expect(document.getElementById("log-count")!.textContent).toBe("3 shown · 3 of 200 kept");
+  expect(rows()).toEqual(["page.act claude tool_args_invalid (agent error)", "slack.api slack-sync ok", "page.input claude tool_denied", "page.read claude ok"]);
+  expect(document.querySelector("#log-rows .agent-error")!.textContent).toBe("tool_args_invalid (agent error)");
+  expect(document.getElementById("log-count")!.textContent).toBe("4 shown · 4 of 200 kept");
   const tool = document.getElementById("log-tool") as HTMLSelectElement;
-  expect([...tool.options].map(option => option.textContent)).toEqual(["Tool: all", "Tool: page.input", "Tool: page.read", "Tool: slack.api"]);
+  expect([...tool.options].map(option => option.textContent)).toEqual(["Tool: all", "Tool: page.act", "Tool: page.input", "Tool: page.read", "Tool: slack.api"]);
   const caller = document.getElementById("log-caller") as HTMLSelectElement;
   caller.value = "claude";
   caller.dispatchEvent(new dom.window.Event("change"));
-  expect(rows()).toEqual(["page.input claude tool_denied", "page.read claude ok"]);
+  expect(rows()).toEqual(["page.act claude tool_args_invalid (agent error)", "page.input claude tool_denied", "page.read claude ok"]);
+  document.querySelector<HTMLButtonElement>("[data-outcome=\"agent-error\"]")!.click();
+  expect(rows()).toEqual(["page.act claude tool_args_invalid (agent error)"]);
   document.querySelector<HTMLButtonElement>("[data-outcome=\"refused\"]")!.click();
   expect(rows()).toEqual(["page.input claude tool_denied"]);
   expect(document.querySelector("[data-outcome=\"refused\"]")!.getAttribute("aria-pressed")).toBe("true");

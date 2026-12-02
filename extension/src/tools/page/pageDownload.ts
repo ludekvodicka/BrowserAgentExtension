@@ -1,7 +1,7 @@
 import { base64ByteLength, isRecord, maxFileBytes } from "../../../../shared/protocol.ts";
 import type { BrowserTool, ToolFailure, ToolResult } from "../browserTool.ts";
 import { pageDownloadPage } from "./pageDownloadPage.ts";
-import { busy, integer, invalid, missing, tabFor } from "./pageTools.ts";
+import { busy, integer, invalid, missing, tabFor, unknownArgument } from "./pageTools.ts";
 import { siteAccess, webOrigin } from "./siteAccess.ts";
 
 const downloadTimeoutMs = 25_000;
@@ -136,9 +136,12 @@ export function downloadWarning(status: number, mimeType: string): string | unde
 
 async function resolveDownloadTarget(args: unknown): Promise<{ tabId: number; url: string; origin: string } | ToolFailure>
 {
-  if (!isRecord(args) || Object.keys(args).some(key => key !== "tabId" && key !== "url")
-    || !integer(args.tabId) || typeof args.url !== "string" || !args.url || args.url.length > 8000)
-    return invalid("page.download takes {tabId, url} with a tabId from page.tabs and an http(s) url without credentials. Use CLI --out <file>.");
+  const usage = "page.download takes {tabId, url} with a tabId from page.tabs and an http(s) url without credentials. Use CLI --out <file>.";
+  const refused = isRecord(args) ? unknownArgument(args, ["tabId", "url"], usage) : invalid(usage);
+  if (refused)
+    return refused;
+  if (!isRecord(args) || !integer(args.tabId) || typeof args.url !== "string" || !args.url || args.url.length > 8000)
+    return invalid(usage);
   const urlOrigin = webOrigin(args.url);
   if (!urlOrigin)
     return invalid("url must be an absolute http(s) URL without credentials.");

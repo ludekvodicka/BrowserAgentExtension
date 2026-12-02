@@ -1,10 +1,11 @@
 import { expect, it, vi } from "vitest";
 import { isResponse, maxFileBytes, maxMessageBytes, protocolVersion } from "../../shared/protocol.ts";
 import type { RelayRequest } from "../../shared/protocol.ts";
-import { createDispatcher } from "../src/dispatcher.ts";
+import { approvalHint, createDispatcher } from "../src/dispatcher.ts";
 import { ProfileState } from "../src/profileState.ts";
 import { RequestLog } from "../src/requestLog.ts";
 import type { BrowserTool } from "../src/tools/browserTool.ts";
+import { groups, sections, tools } from "../src/tools/toolRegistry.ts";
 
 export function storageFixture()
 {
@@ -77,6 +78,22 @@ it("runs once and retains only the newest 200 metadata records under concurrent 
   expect(JSON.stringify(entries)).not.toContain("invented-fixture-value");
   await Promise.all([s.log.add({ at: "before", tool: "fixture", caller: "test", outcome: "ok" }), s.log.clear()]);
   expect(await s.log.read()).toEqual([]);
+});
+
+it("names in tool_denied the settings section and the switch the user sees", async () =>
+{
+  const s = setup();
+  const catalog = { sections: [{ id: "test", title: "Fixtures" }], groups: [{ section: "test", id: "tool", title: "Fixture group" }] };
+  const dispatch = createDispatcher(s.state, s.log, [s.tool], s.permissions, s.action, "0.1.0", catalog);
+  await s.state.setAgentAccess(true);
+  expect(await dispatch(s.request)).toMatchObject({ code: "tool_denied",
+    message: expect.stringContaining("Turn on \"Allow all of Fixture group\" (or only \"Fixture tool\") in the Fixtures > Fixture group section") as unknown });
+  expect(await s.dispatch(s.request)).toMatchObject({ code: "tool_denied", message: expect.stringContaining("Enable Fixture tool") as unknown });
+  const tool = (id: string) => tools.find(item => item.id === id)!;
+  expect(approvalHint(tool("page.input"), { sections, groups }))
+    .toBe("Turn on \"Allow real mouse, keyboard and screenshots on approved sites\" in the Page control section of this profile's Browser Agent settings.");
+  expect(approvalHint(tool("page.download"), { sections, groups })).toContain("\"Allow file downloads from approved sites\"");
+  expect(approvalHint(tool("appdata.gmail.reply"), { sections, groups })).toContain("\"Allow all of Gmail\" (or only \"Gmail: draft a reply to the open conversation (never sends)\") in the App data > Gmail section");
 });
 
 it("passes files only to a tool that accepts them", async () =>

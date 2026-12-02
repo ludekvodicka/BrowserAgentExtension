@@ -1,7 +1,7 @@
 import { isRecord } from "../../shared/protocol.ts";
 import type { ProfileInfo } from "../../shared/protocol.ts";
 import { grantUnits, Grants } from "./grants.ts";
-import { connectionText, formatTime, outcomeElement, renderConnection, sectionId, switchKey } from "./pageData.ts";
+import { connectionText, formatTime, outcomeElement, outcomeKind, renderConnection, sectionId, switchKey } from "./pageData.ts";
 import type { PageData, PanelMount, StatusData } from "./pageData.ts";
 import { ProfileState } from "./profileState.ts";
 import { requestLogLimit } from "./requestLog.ts";
@@ -194,9 +194,8 @@ function renderLog(document: Document, log: RequestLogEntry[], filter: { tool: s
   // A filter value that left the log (rotation, Clear log) falls back to "all" in the select and in the filter.
   filter.tool = fill(document.getElementById("log-tool") as HTMLSelectElement, log.map(entry => entry.tool).sort(), "Tool", filter.tool);
   filter.caller = fill(document.getElementById("log-caller") as HTMLSelectElement, log.map(entry => entry.caller).sort(), "Caller", filter.caller);
-  const outcome = filter.outcome;
   const shown = [...log].reverse().filter(entry => (!filter.tool || entry.tool === filter.tool) && (!filter.caller || entry.caller === filter.caller)
-    && (outcome === "all" || outcome === "ok" && entry.outcome === "ok" || outcome === "refused" && entry.outcome !== "ok"));
+    && (filter.outcome === "all" || filter.outcome === outcomeKind(entry.outcome)));
   const rows = document.getElementById("log-rows") as HTMLTableSectionElement;
   rows.replaceChildren();
   for (const entry of shown)
@@ -267,7 +266,7 @@ export async function mountSettings(document: Document, runtime: Pick<typeof chr
   const showLog = () =>
   {
     renderLog(document, entries, filter);
-    const count = entries.filter(entry => entry.outcome !== "ok").length;
+    const count = entries.filter(entry => outcomeKind(entry.outcome) === "refused").length;
     refused.hidden = !count;
     refused.textContent = `${count} refused`;
   };

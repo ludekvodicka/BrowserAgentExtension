@@ -7,7 +7,22 @@ import { agentTabs } from "../browser/tabs/agentTabs.ts";
 
 export const invalid = (message: string): ToolFailure => ({ ok: false, code: "tool_args_invalid", message });
 export const missing = (message: string): ToolFailure => ({ ok: false, code: "tab_not_ready", message });
+export const tabBusy: ToolFailure = { ok: false, code: "tab_busy", message: "Another page operation is running in this tab. Wait for its result before retrying." };
 export const integer = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+export function unknownArgument(args: Record<string, unknown>, allowed: string[], usage: string): ToolFailure | undefined
+{
+  const key = Object.keys(args).find(item => !allowed.includes(item));
+  if (key === undefined)
+    return undefined;
+  return invalid(key === "locator" ? `Unknown argument "locator": put ref, selector, role with name, or query at the top level of the arguments, not inside locator. ${usage}`
+    : `Unknown argument "${key}". ${usage}`);
+}
+
+export function frameIdInvalid(args: Record<string, unknown>): ToolFailure | undefined
+{
+  return args.frameId !== undefined && !integer(args.frameId) ? invalid("frameId must be a frame number from page.snapshot (0 is the top frame).") : undefined;
+}
 type SnapshotRecord = { generation: string; url: string; frames: { frameId: number; documentId: string; origin: string }[] };
 const maxSnapshotHistory = 4;
 const snapshots = new Map<number, SnapshotRecord[]>();
@@ -46,27 +61,35 @@ export async function checkTab(args: unknown): Promise<ToolFailure | void>
 
 export function locatorFrom(args: Record<string, unknown>): PageLocator | ToolFailure | undefined
 {
-  const fields = [args.ref, args.selector, args.role].filter(value => value !== undefined);
-  if (!fields.length)
-    return args.name === undefined ? undefined : invalid("A name requires a role.");
-  if (fields.length !== 1 || fields.some(value => typeof value !== "string" || !value || value.length > 1000)
-    || args.role !== undefined && (typeof args.name !== "string" || args.name.length > 300)
-    || args.name !== undefined && args.role === undefined)
-    return invalid("Use exactly one ref, CSS selector, or role with an exact accessible name.");
+  for (const key of ["ref", "selector", "role", "query"])
+    if (args[key] !== undefined && (typeof args[key] !== "string" || !args[key] || args[key].length > (key === "query" ? 300 : 1000)))
+      return invalid(`${key} must be a non-empty string, at most ${key === "query" ? 300 : 1000} characters.`);
+  if (args.name !== undefined && (typeof args.name !== "string" || args.name.length > 300))
+    return invalid("name must be a string, at most 300 characters.");
+  if (args.name !== undefined && args.role === undefined)
+    return invalid("name requires role. Use role with the exact name, or query alone for a unique part of the name.");
+  if (args.role !== undefined && (args.name === undefined) === (args.query === undefined))
+    return invalid("role takes either name (the exact accessible name) or query (a unique part of it), not both and not neither.");
+  const given = ["ref", "selector", args.role === undefined ? "query" : "role"].filter(key => args[key] !== undefined);
+  if (given.length > 1)
+    return invalid(`Use one locator, not ${given.join(" and ")}: ref, selector, role with name or query, or query alone.`);
   if (args.ref !== undefined)
     return { ref: args.ref as string };
   if (args.selector !== undefined)
     return { selector: args.selector as string };
   if (args.role !== undefined)
-    return { role: args.role as string, name: args.name as string };
-  else throw new Error("Unknown locator.");
+    return args.name !== undefined ? { role: args.role as string, name: args.name } : { role: args.role as string, query: args.query as string };
+  if (args.query !== undefined)
+    return { query: args.query as string };
+  return undefined;
 }
 
 function snapshotCommandFrom(args: Record<string, unknown>): PageCommand | ToolFailure
 {
-  const allowed = ["tabId", "limit", "frameId", "role", "query", "selector", "includeRect"];
-  if (Object.keys(args).some(key => !allowed.includes(key)) || args.frameId !== undefined && !integer(args.frameId))
-    return invalid("Snapshot takes tabId and optional limit (1 to 1000), frameId, role, query, selector and includeRect.");
+  const refused = unknownArgument(args, ["tabId", "limit", "frameId", "role", "query", "selector", "includeRect"],
+    "page.snapshot takes tabId and optional limit (1 to 1000), frameId, role, query, selector and includeRect.") ?? frameIdInvalid(args);
+  if (refused)
+    return refused;
   const limit = args.limit ?? 100;
   if (!integer(limit) || (limit as number) < 1 || (limit as number) > 1000)
     return invalid("limit must be an integer between 1 and 1000.");
@@ -88,7 +111,7 @@ function snapshotCommandFrom(args: Record<string, unknown>): PageCommand | ToolF
 function actCommandFrom(command: PageCommand, args: Record<string, unknown>): PageCommand | ToolFailure
 {
   if (!command.locator && args.action !== "scroll")
-    return invalid("This action needs a ref, selector, or role and name.");
+    return invalid("This action needs a locator: ref, selector, role with name or query, or query.");
   command.action = args.action as PageAction;
   if (args.newTab !== undefined && (args.action !== "click" || typeof args.newTab !== "boolean"))
     return invalid("newTab is a boolean option of the click action.");
@@ -134,10 +157,12 @@ function commandFrom(operation: "snapshot" | "read" | "act", args: Record<string
 {
   if (operation === "snapshot")
     return snapshotCommandFrom(args);
-  const allowed = ["tabId", "frameId", "ref", "selector", "role", "name",
-    ...(operation === "read" ? ["limit", "format"] : ["action", "text", "values", "checked", "key", "x", "y", "newTab", "label"])];
-  if (Object.keys(args).some(key => !allowed.includes(key)) || args.frameId !== undefined && !integer(args.frameId))
-    return invalid("Unknown argument or invalid frameId. Use the page tool's documented arguments.");
+  const refused = unknownArgument(args, ["tabId", "frameId", "ref", "selector", "role", "name", "query",
+    ...(operation === "read" ? ["limit", "format", "all", "nth", "includeHidden"] : ["action", "text", "values", "checked", "key", "x", "y", "newTab", "label"])],
+  operation === "read" ? "page.read takes tabId and optional frameId, one locator (ref, selector, role with name or query, or query), format, limit, all, nth and includeHidden."
+    : "page.act takes tabId, action, one locator (ref, selector, role with name or query, or query), optional frameId and the fields of its action.") ?? frameIdInvalid(args);
+  if (refused)
+    return refused;
   const locator = locatorFrom(args);
   if (locator && "ok" in locator)
     return locator;
@@ -148,8 +173,17 @@ function commandFrom(operation: "snapshot" | "read" | "act", args: Record<string
   if (operation === "read")
   {
     if (args.format !== undefined && args.format !== "text" && args.format !== "html")
-      return invalid("Read format must be text or html.");
+      return invalid("format must be text or html.");
+    if (args.all !== undefined && typeof args.all !== "boolean" || args.includeHidden !== undefined && typeof args.includeHidden !== "boolean")
+      return invalid(`${typeof args.all === "boolean" || args.all === undefined ? "includeHidden" : "all"} must be a boolean.`);
+    if (args.nth !== undefined && (!integer(args.nth) || (args.nth as number) > 10_000))
+      return invalid("nth must be an integer from 0 (the first match) to 10000.");
+    if ((args.all === true || args.nth !== undefined) && (!locator || locator.ref !== undefined || args.all === true && args.nth !== undefined))
+      return invalid("all and nth take a selector, role or query locator, and only one of them.");
     command.format = args.format;
+    command.all = args.all === true;
+    command.nth = args.nth as number | undefined;
+    command.includeHidden = args.includeHidden === true;
     return command;
   }
   else if (operation === "act")
@@ -172,7 +206,7 @@ export async function frameTarget(tab: chrome.tabs.Tab, origin: string, args: Re
     const parts = /^([a-f0-9-]{36})\.(\d+)\.(e\d+)$/.exec(command.locator.ref);
     snapshot = parts ? history.find(item => item.generation === parts[1] && item.url === tab.url) : undefined;
     if (!parts || !snapshot)
-      return missing("Stale element ref. Take a new page.snapshot.");
+      return { ok: false, code: "stale_ref", message: "Stale element ref. Take a new page.snapshot." };
     if (args.frameId !== undefined && frameId !== Number(parts[2]))
       return invalid("frameId disagrees with the ref's frame.");
     frameId = Number(parts[2]);
@@ -182,7 +216,7 @@ export async function frameTarget(tab: chrome.tabs.Tab, origin: string, args: Re
   else snapshot = [...history].reverse().find(item => item.url === tab.url);
   const frame = snapshot?.frames.find(frame => frame.frameId === frameId);
   if (frameId !== 0 && !frame)
-    return missing("Take a snapshot to select a granted frame first.");
+    return { ok: false, code: "stale_ref", message: "Take a snapshot to select a granted frame first." };
   const frameOrigin = frameId === 0 ? origin : frame!.origin;
   const denied = await siteAccess.check(frameOrigin);
   if (denied)
@@ -190,6 +224,59 @@ export async function frameTarget(tab: chrome.tabs.Tab, origin: string, args: Re
   command.origins = [frameOrigin];
   return frame && (command.locator?.ref || frameId !== 0) ? { frameId, documentId: frame.documentId, target: { tabId, documentIds: [frame.documentId] } }
     : { frameId, target: { tabId, frameIds: [0] } };
+}
+
+async function runSnapshot(tab: chrome.tabs.Tab, command: PageCommand, filterFrameId: number | undefined): Promise<ToolResult>
+{
+  const tabId = tab.id!;
+  command.generation = crypto.randomUUID();
+  command.origins = await siteAccess.allowed();
+  const target: chrome.scripting.InjectionTarget = filterFrameId === 0 ? { tabId, frameIds: [0] } : { tabId, allFrames: true };
+  const results = await chrome.scripting.executeScript({ target, func: pageDocument, args: [command] });
+  const badSelector = results.find(item => item.result && !item.result.ok && item.result.code === "tool_args_invalid");
+  if (badSelector?.result && !badSelector.result.ok)
+    return badSelector.result;
+  if (!results.some(result => result.frameId === 0 && result.result?.ok))
+    return missing("The main page changed or could not be read. Take another snapshot.");
+  const frames: { frameId: number; documentId: string; origin: string }[] = [];
+  const blockedFrames: { origin: string; frameId?: number }[] = [];
+  const block = (origin: string, frameId?: number) =>
+  {
+    const known = blockedFrames.find(frame => frame.origin === origin);
+    if (!known)
+      blockedFrames.push({ origin, ...(frameId === undefined ? {} : { frameId }) });
+    else if (frameId !== undefined)
+      known.frameId ??= frameId;
+  };
+  const elements = [];
+  let truncated = false;
+  for (const injection of results.sort((a, b) => a.frameId - b.frameId))
+  {
+    const result = injection.result;
+    if (result && !result.ok && result.origin)
+      block(result.origin, injection.frameId);
+    if (!result?.ok)
+      continue;
+    frames.push({ frameId: injection.frameId, documentId: injection.documentId, origin: result.origin! });
+    for (const origin of result.blockedFrames ?? [])
+      block(origin);
+    if (filterFrameId !== undefined && injection.frameId !== filterFrameId)
+      continue;
+    for (const element of result.elements ?? [])
+      if (elements.length < command.limit)
+        elements.push({ ...element, ref: `${command.generation}.${injection.frameId}.${element.ref}`, frameId: injection.frameId });
+      else truncated = true;
+    truncated ||= result.truncated === true;
+  }
+  if (filterFrameId !== undefined && !frames.some(frame => frame.frameId === filterFrameId))
+    return missing(`Frame ${filterFrameId} is not present or its origin is not approved. Take a full page.snapshot to list frames.`);
+  const previous = snapshots.get(tabId) ?? [];
+  const kept = previous.filter(item => item.url === tab.url!).slice(-(maxSnapshotHistory - 1));
+  kept.push({ generation: command.generation, url: tab.url!, frames });
+  snapshots.set(tabId, kept);
+  return { ok: true, value: { status: "snapshot", tabId, url: tab.url!.slice(0, 2000), title: (tab.title ?? "").slice(0, 300),
+    generation: command.generation, frames: frames.map(({ frameId, origin }) => ({ frameId, origin })),
+    ...(blockedFrames.length ? { blockedFrames } : {}), elements, truncated } };
 }
 
 async function runDocument(operation: "snapshot" | "read" | "act", args: unknown): Promise<ToolResult>
@@ -205,48 +292,12 @@ async function runDocument(operation: "snapshot" | "read" | "act", args: unknown
   const { tab, origin } = selected;
   const tabId = tab.id!;
   if (busy.has(tabId))
-    return missing("Another page operation is running in this tab. Wait for its result before retrying.");
+    return tabBusy;
   busy.add(tabId);
   try
   {
     if (operation === "snapshot")
-    {
-      command.generation = crypto.randomUUID();
-      command.origins = await siteAccess.allowed();
-      const filterFrameId = args.frameId as number | undefined;
-      const target: chrome.scripting.InjectionTarget = filterFrameId === 0 ? { tabId, frameIds: [0] } : { tabId, allFrames: true };
-      const results = await chrome.scripting.executeScript({ target, func: pageDocument, args: [command] });
-      const badSelector = results.find(item => item.result && !item.result.ok && item.result.code === "tool_args_invalid");
-      if (badSelector?.result && !badSelector.result.ok)
-        return badSelector.result;
-      if (!results.some(result => result.frameId === 0 && result.result?.ok))
-        return missing("The main page changed or could not be read. Take another snapshot.");
-      const frames: { frameId: number; documentId: string; origin: string }[] = [];
-      const elements = [];
-      let truncated = false;
-      for (const injection of results.sort((a, b) => a.frameId - b.frameId))
-      {
-        const result = injection.result;
-        if (!result?.ok)
-          continue;
-        frames.push({ frameId: injection.frameId, documentId: injection.documentId, origin: result.origin! });
-        if (filterFrameId !== undefined && injection.frameId !== filterFrameId)
-          continue;
-        for (const element of result.elements ?? [])
-          if (elements.length < command.limit)
-            elements.push({ ...element, ref: `${command.generation}.${injection.frameId}.${element.ref}`, frameId: injection.frameId });
-          else truncated = true;
-        truncated ||= result.truncated === true;
-      }
-      if (filterFrameId !== undefined && !frames.some(frame => frame.frameId === filterFrameId))
-        return missing(`Frame ${filterFrameId} is not present or its origin is not approved. Take a full page.snapshot to list frames.`);
-      const previous = snapshots.get(tabId) ?? [];
-      const kept = previous.filter(item => item.url === tab.url!).slice(-(maxSnapshotHistory - 1));
-      kept.push({ generation: command.generation, url: tab.url!, frames });
-      snapshots.set(tabId, kept);
-      return { ok: true, value: { status: "snapshot", tabId, url: tab.url!.slice(0, 2000), title: (tab.title ?? "").slice(0, 300),
-        generation: command.generation, frames: frames.map(({ frameId, origin }) => ({ frameId, origin })), elements, truncated } };
-    }
+      return await runSnapshot(tab, command, args.frameId as number | undefined);
     const located = await frameTarget(tab, origin, args, command);
     if ("ok" in located)
       return located;
@@ -255,7 +306,7 @@ async function runDocument(operation: "snapshot" | "read" | "act", args: unknown
     if (!result?.result)
       return missing("The document changed during the operation. Inspect it before trying again.");
     if (!result.result.ok)
-      return result.result;
+      return { ok: false, code: result.result.code, message: result.result.message };
     if (result.result.status === "link")
     {
       const url = result.result.url!;
@@ -284,9 +335,10 @@ function waitForSpecFrom(args: unknown): WaitForSpec | ToolFailure
 {
   if (!isRecord(args))
     return invalid("Use an argument object.");
-  const allowed = ["tabId", "frameId", "text", "role", "query", "selector", "state", "timeoutMs"];
-  if (Object.keys(args).some(key => !allowed.includes(key)) || args.frameId !== undefined && !integer(args.frameId))
-    return invalid("page.waitFor takes tabId, at least one of text, role, query or selector, and optional frameId, state (visible or hidden) and timeoutMs (100 to 12000).");
+  const refused = unknownArgument(args, ["tabId", "frameId", "text", "role", "query", "selector", "state", "timeoutMs"],
+    "page.waitFor takes tabId, at least one of text, role, query or selector, and optional frameId, state (visible or hidden) and timeoutMs (100 to 12000).") ?? frameIdInvalid(args);
+  if (refused)
+    return refused;
   if (args.text !== undefined && !nonEmptyString(args.text, 300))
     return invalid("text must be a non-empty string, at most 300 characters.");
   if (args.role !== undefined && !nonEmptyString(args.role, 100))
@@ -320,7 +372,7 @@ async function runWaitFor(args: unknown): Promise<ToolResult>
     return selected;
   const tabId = selected.tab.id!;
   if (busy.has(tabId))
-    return missing("Another page operation is running in this tab. Wait for its result before retrying.");
+    return tabBusy;
   busy.add(tabId);
   const started = Date.now();
   const { state, timeoutMs, filterFrameId } = spec;
@@ -351,7 +403,7 @@ async function runWaitFor(args: unknown): Promise<ToolResult>
           ...(filterFrameId !== undefined ? { frameId: filterFrameId } : {}) } };
       const remaining = timeoutMs - (Date.now() - started);
       if (remaining <= 0)
-        return missing(`Timed out after ${timeoutMs} ms waiting for the condition to become ${state}.`);
+        return { ok: false, code: "wait_timeout", message: `Timed out after ${timeoutMs} ms waiting for the condition to become ${state}.` };
       await sleep(Math.min(250, remaining));
     }
   }
@@ -366,12 +418,48 @@ async function runWaitFor(args: unknown): Promise<ToolResult>
 }
 
 const metadata = { section: "page", group: "control", hosts: [], sensitive: false };
+const maxRequestUrls = 10;
+
+async function accessOrigins(operation: "requestAccess" | "accessStatus", args: unknown): Promise<string[] | ToolFailure>
+{
+  const usage = `Supply exactly one of url (http(s)), tabId or urls (1 to ${maxRequestUrls} http(s) URLs for one approval)`
+    + `${operation === "requestAccess" ? "; requestAccess also accepts retry:true after a denial or expiry" : ""}.`;
+  if (!isRecord(args))
+    return invalid(usage);
+  const refused = unknownArgument(args, ["url", "tabId", "urls", ...(operation === "requestAccess" ? ["retry"] : [])], usage);
+  if (refused)
+    return refused;
+  if ([args.url, args.tabId, args.urls].filter(value => value !== undefined).length !== 1)
+    return invalid(usage);
+  if (args.tabId !== undefined && !integer(args.tabId))
+    return invalid("tabId must be a tab number from page.tabs.");
+  if (args.retry !== undefined && typeof args.retry !== "boolean")
+    return invalid("retry must be a boolean.");
+  if (args.urls !== undefined && (!Array.isArray(args.urls) || !args.urls.length || args.urls.length > maxRequestUrls))
+    return invalid(`urls must be an array of 1 to ${maxRequestUrls} http(s) URLs.`);
+  const urls: unknown[] = Array.isArray(args.urls) ? args.urls
+    : [args.tabId === undefined ? args.url : (await chrome.tabs.get(args.tabId as number).catch(() => null))?.url];
+  const origins: string[] = [];
+  for (const [index, url] of urls.entries())
+  {
+    const origin = webOrigin(url);
+    if (!origin)
+      return invalid(args.urls !== undefined ? `urls[${index}] is not an http(s) URL without credentials.`
+        : args.tabId !== undefined ? "The tab URL is unavailable. Supply its explicit http(s) URL without credentials." : "url must be an http(s) URL without credentials.");
+    if (!origins.includes(origin))
+      origins.push(origin);
+  }
+  return origins;
+}
 
 export const pageTools: BrowserTool[] = [
   { ...metadata, id: "page.tabs", title: "List tabs on approved sites", async run(args)
   {
-    if (args !== undefined && (!isRecord(args) || Object.keys(args).length))
+    if (args !== undefined && !isRecord(args))
       return invalid("page.tabs takes no arguments.");
+    const refused = args === undefined ? undefined : unknownArgument(args, [], "page.tabs takes no arguments.");
+    if (refused)
+      return refused;
     const origins = await siteAccess.allowed();
     const tabs = (await chrome.tabs.query({})).filter(tab => tab.id !== undefined && origins.includes(webOrigin(tab.url) ?? ""));
     return { ok: true, value: { tabs: tabs.map(tab => ({ tabId: tab.id, windowId: tab.windowId, url: tab.url!.slice(0, 2000), title: (tab.title ?? "").slice(0, 300), active: tab.active })) } };
@@ -379,37 +467,38 @@ export const pageTools: BrowserTool[] = [
   ...(["requestAccess", "accessStatus"] as const).map((operation): BrowserTool => ({ ...metadata, id: `page.${operation}`,
     title: operation === "requestAccess" ? "Request access to a site" : "Check site approval status", async run(args, _files, context)
     {
-      if (!isRecord(args) || Object.keys(args).some(key => !["url", "tabId", ...(operation === "requestAccess" ? ["retry"] : [])].includes(key))
-        || (args.url === undefined) === (args.tabId === undefined) || args.tabId !== undefined && !integer(args.tabId)
-        || args.retry !== undefined && typeof args.retry !== "boolean")
-        return invalid("Supply exactly one http(s) url or tabId; requestAccess also accepts retry:true after a denial or expiry.");
-      const url = args.tabId === undefined ? args.url : (await chrome.tabs.get(args.tabId as number).catch(() => null))?.url;
-      const origin = webOrigin(url);
-      if (!origin)
-        return invalid("The tab URL is unavailable. Supply its explicit http(s) URL without credentials.");
+      const origins = await accessOrigins(operation, args);
+      if (!Array.isArray(origins))
+        return origins;
+      const many = isRecord(args) && args.urls !== undefined;
+      let sites: unknown[];
       if (operation === "accessStatus")
       {
-        const site = (await siteAccess.read()).find(site => site.origin === origin);
+        const stored = await siteAccess.read();
         await siteAccess.badge();
-        if (site?.status === "approved" && await siteAccess.check(origin))
-          return { ok: true, value: { origin, status: "permission_missing" } };
-        return { ok: true, value: site ?? { origin, status: "not_requested" } };
+        sites = [];
+        for (const origin of origins)
+        {
+          const site = stored.find(item => item.origin === origin);
+          sites.push(site?.status === "approved" && await siteAccess.check(origin) ? { origin, status: "permission_missing" } : site ?? { origin, status: "not_requested" });
+        }
       }
       else if (operation === "requestAccess")
       {
-        const site = await siteAccess.request(origin, context?.caller ?? "agent", args.retry === true).catch(error =>
+        const requested = await siteAccess.requestMany(origins, context?.caller ?? "agent", isRecord(args) && args.retry === true).catch(error =>
         {
           if (error instanceof SiteCapacityError)
             return { ok: false, code: "tool_denied", message: error.message } as const;
           throw error;
         });
-        if ("ok" in site)
-          return site;
-        if (site.status === "pending_approval")
+        if ("ok" in requested)
+          return requested;
+        if (requested.some(site => site.status === "pending_approval"))
           void openApproval("page-control").catch(() => {});
-        return { ok: true, value: site };
+        sites = requested;
       }
       else throw new Error("Unknown access operation.");
+      return { ok: true, value: many ? { sites } : sites[0] };
     } })),
   ...(["snapshot", "read", "act"] as const).map((operation): BrowserTool => ({ ...metadata, id: `page.${operation}`,
     title: { snapshot: "Inspect page elements", read: "Read page text or HTML", act: "Prepare work on the page" }[operation],
@@ -417,9 +506,14 @@ export const pageTools: BrowserTool[] = [
   { ...metadata, id: "page.waitFor", title: "Wait for text or an element", checkAccess: checkTab, run: runWaitFor },
   { ...metadata, id: "page.screenshot", title: "Capture the visible page (file only)", sensitive: true, checkAccess: checkTab, async run(args)
   {
-    if (!isRecord(args) || Object.keys(args).some(key => key !== "tabId" && key !== "quality")
-      || args.quality !== undefined && (!integer(args.quality) || (args.quality as number) < 1 || (args.quality as number) > 100))
-      return invalid("Screenshot takes tabId and optional JPEG quality from 1 to 100. Use CLI --out <file>.");
+    const usage = "page.screenshot takes tabId and optional JPEG quality from 1 to 100. Use CLI --out <file>.";
+    if (!isRecord(args))
+      return invalid(usage);
+    const refused = unknownArgument(args, ["tabId", "quality"], usage);
+    if (refused)
+      return refused;
+    if (args.quality !== undefined && (!integer(args.quality) || (args.quality as number) < 1 || (args.quality as number) > 100))
+      return invalid("quality must be an integer from 1 to 100.");
     const selected = await tabFor(args);
     if ("ok" in selected)
       return selected;

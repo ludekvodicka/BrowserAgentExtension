@@ -27,11 +27,16 @@ export function connectionText(status: ConnectionStatus): string
   else throw new Error("Unknown connection state.");
 }
 
+// Invalid arguments are the agent's own mistake, not a refusal by the user's settings, so the log neither colors nor counts them as refused.
+export type OutcomeKind = "ok" | "agent-error" | "refused";
+export const outcomeKind = (outcome: RequestLogEntry["outcome"]): OutcomeKind => outcome === "ok" ? "ok" : outcome === "tool_args_invalid" ? "agent-error" : "refused";
+
 export function outcomeElement(document: Document, outcome: RequestLogEntry["outcome"]): HTMLSpanElement
 {
   const node = document.createElement("span");
-  node.className = outcome === "ok" ? "ok" : "refused";
-  node.textContent = outcome;
+  const kind = outcomeKind(outcome);
+  node.className = kind;
+  node.textContent = kind === "agent-error" ? `${outcome} (agent error)` : outcome;
   return node;
 }
 

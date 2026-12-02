@@ -1,14 +1,18 @@
-export type GmailComposeResult = { kind: "filled"; attached: { name: string; shown: boolean }[]; discarded: number }
-  | { kind: "no_reply_link" } | { kind: "no_message" } | { kind: "no_message_reply" } | { kind: "other_recipient" } | { kind: "no_discard" }
-  | { kind: "no_compose" } | { kind: "no_attach_button" } | { kind: "no_file_input" };
+// typeBody false: the compose page already holds body (appdata.gmail.draft fills it through the URL), so it is only read back.
+export type GmailComposeRequest = { reply: "reply" | "replyAll" | null; body: string | null; typeBody: boolean; files: { name: string; data: string }[];
+  from: string | null; replaceDraft: boolean };
+// bodyVerified: null without a body, else whether the compose window's text starts with it.
+export type GmailComposeResult = { kind: "filled"; attached: { name: string; shown: boolean }[]; discarded: number; bodyVerified: boolean | null }
+  | { kind: "no_reply_link" } | { kind: "no_message" } | { kind: "no_message_reply" } | { kind: "other_recipient"; discarded: boolean } | { kind: "no_discard" }
+  | { kind: "no_compose" } | { kind: "no_attach_button"; bodyVerified: boolean | null } | { kind: "no_file_input"; bodyVerified: boolean | null };
 
-// Runs in the Gmail tab (isolated world). It only opens a reply, types into the message body and hands files to the
-// compose window's file input: it never dispatches a key event and never touches the send button.
+// Runs in the Gmail tab (isolated world). It only opens a reply, types into the message body, hands files to the compose
+// window's file input and discards a draft or reply this call itself chose: it never dispatches a key event and never
+// touches the send button.
 // With `from`, it replies to the latest message of that sender through the message's own reply button; with
 // `replaceDraft` it first discards the open draft replies to that sender below that message.
-export async function gmailComposePage(reply: "reply" | "replyAll" | null, body: string | null, files: { name: string; data: string }[],
-  from: string | null = null, replaceDraft = false): Promise<GmailComposeResult>
-  {
+export async function gmailComposePage({ reply, body, typeBody, files, from, replaceDraft }: GmailComposeRequest): Promise<GmailComposeResult>
+{
   const wait = async <T>(find: () => T | null | undefined, ms: number): Promise<T | null> =>
   {
     const end = Date.now() + ms;
@@ -25,7 +29,20 @@ export async function gmailComposePage(reply: "reply" | "replyAll" | null, body:
     for (const type of ["mousedown", "mouseup", "click"])
       element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
   };
-  const editors = () => [...document.querySelectorAll<HTMLElement>("div[contenteditable='true'][role='textbox']")].filter(element => element.checkVisibility());
+  const editorSelector = "div[contenteditable='true'][role='textbox']";
+  const editors = () => [...document.querySelectorAll<HTMLElement>(editorSelector)].filter(element => element.checkVisibility());
+  // Gmail's discard button is div.oh below a reply and div.og in a compose window; its label depends on the display language.
+  // The search stops at an ancestor that holds a second message body, so it never reaches another draft's button.
+  const discard = async (editor: HTMLElement) =>
+  {
+    let button: HTMLElement | null = null;
+    for (let scope = editor.parentElement; !button && scope && scope.querySelectorAll(editorSelector).length === 1; scope = scope.parentElement)
+      button = scope.querySelector<HTMLElement>("[role='button'].oh, [role='button'].og");
+    if (!button)
+      return false;
+    press(button);
+    return await wait(() => !editor.isConnected || !editor.checkVisibility() || null, 3000) !== null;
+  };
   const replyFromSender = async (sender: string): Promise<{ editor: HTMLElement | null; discarded: number } | GmailComposeResult> =>
   {
     // Each message of the open conversation is a list item whose first address element is its sender.
@@ -43,16 +60,16 @@ export async function gmailComposePage(reply: "reply" | "replyAll" | null, body:
     if (replaceDraft)
     {
       // An open draft reply is a region inside the message it answers, with its recipients as [email] elements (div.afV chips
-      // when expanded) and Gmail's discard button div.oh, whose label depends on the display language.
-      const drafts = [...item.querySelectorAll<HTMLElement>("[role='region']")].filter(region => region.querySelector("[contenteditable='true'][role='textbox']")
+      // when expanded) and Gmail's discard button div.oh.
+      const drafts = [...item.querySelectorAll<HTMLElement>("[role='region']")].filter(region => region.querySelector(editorSelector)
         && [...region.querySelectorAll("[email], div.afV")].some(element => (element.getAttribute("email") ?? element.getAttribute("data-hovercard-id") ?? "").toLowerCase() === target));
       for (const region of drafts)
       {
-        const discard = region.querySelector<HTMLElement>("[role='button'].oh");
-        if (!discard)
+        const button = region.querySelector<HTMLElement>("[role='button'].oh");
+        if (!button)
           return { kind: "no_discard" };
-        press(discard);
-        if (!await wait(() => !discard.isConnected || !discard.checkVisibility() || null, 3000))
+        press(button);
+        if (!await wait(() => !button.isConnected || !button.checkVisibility() || null, 3000))
           return { kind: "no_discard" };
         discarded++;
       }
@@ -83,10 +100,15 @@ export async function gmailComposePage(reply: "reply" | "replyAll" | null, body:
       return [...scope?.querySelectorAll("div.afV") ?? []].map(chip => (chip.getAttribute("data-hovercard-id") ?? chip.getAttribute("email") ?? "").toLowerCase());
     };
     if (opened && !await wait(() => recipients().includes(target) || null, 3000))
-      return { kind: "other_recipient" };
+      return { kind: "other_recipient", discarded: await discard(opened) };
     return { editor: opened, discarded };
   };
-  const attachFiles = async (target: HTMLElement, discarded: number): Promise<GmailComposeResult> =>
+  // Gmail may show the text a moment after the body appears; non-breaking spaces and line breaks count as spaces.
+  const normalized = (text: string) => text.replace(/\s+/g, " ").trim();
+  const verify = async (editor: HTMLElement) => body
+    ? await wait(() => normalized(editor.innerText).startsWith(normalized(body)) || null, 2000) !== null
+    : null;
+  const attachFiles = async (target: HTMLElement, discarded: number, bodyVerified: boolean | null): Promise<GmailComposeResult> =>
   {
     // Each compose window has its own attach button with command="Files"; pressing it makes Gmail create the file input it reads.
     let root: HTMLElement | null = target;
@@ -94,13 +116,13 @@ export async function gmailComposePage(reply: "reply" | "replyAll" | null, body:
       root = root.parentElement;
     const button = root?.querySelector("div[command='Files']");
     if (!root || !button)
-      return { kind: "no_attach_button" };
+      return { kind: "no_attach_button", bodyVerified };
     const inputsBefore = new Set(document.querySelectorAll("input[type='file']"));
     press(button);
     const input = await wait(() => [...document.querySelectorAll<HTMLInputElement>("input[type='file']")].find(element => !inputsBefore.has(element)), 2000)
       ?? [...document.querySelectorAll<HTMLInputElement>("input[type='file']")].at(-1);
     if (!input)
-      return { kind: "no_file_input" };
+      return { kind: "no_file_input", bodyVerified };
     const transfer = new DataTransfer();
     for (const file of files)
     {
@@ -114,7 +136,7 @@ export async function gmailComposePage(reply: "reply" | "replyAll" | null, body:
     input.dispatchEvent(new Event("change", { bubbles: true }));
     const compose = root;
     await wait(() => files.every(file => compose.innerText.includes(file.name)) || null, 6000);
-    return { kind: "filled", attached: files.map(file => ({ name: file.name, shown: compose.innerText.includes(file.name) })), discarded };
+    return { kind: "filled", attached: files.map(file => ({ name: file.name, shown: compose.innerText.includes(file.name) })), discarded, bodyVerified };
   };
   let editor: HTMLElement | null;
   let discarded = 0;
@@ -139,7 +161,7 @@ export async function gmailComposePage(reply: "reply" | "replyAll" | null, body:
   else editor = await wait(() => editors()[0], 8000);
   if (!editor)
     return { kind: "no_compose" };
-  if (body)
+  if (body && typeBody)
   {
     editor.focus();
     const range = document.createRange();
@@ -155,5 +177,6 @@ export async function gmailComposePage(reply: "reply" | "replyAll" | null, body:
         document.execCommand("insertText", false, line);
     });
   }
-  return files.length ? attachFiles(editor, discarded) : { kind: "filled", attached: [], discarded };
+  const bodyVerified = await verify(editor);
+  return files.length ? attachFiles(editor, discarded, bodyVerified) : { kind: "filled", attached: [], discarded, bodyVerified };
 }

@@ -23,7 +23,8 @@ export type PipeRequest = { protocolVersion: number } & ({ op: "describe" } | { 
 export type ErrorCode = "access_off" | "tool_unknown" | "tool_denied" | "permission_missing" | "not_signed_in"
   | "protocol_mismatch" | "extension_disconnected" | "extension_timeout" | "extension_error"
   | "profile_not_found" | "profile_ambiguous" | "no_profiles" | "output_required"
-  | "tab_missing" | "tab_not_ready" | "tool_args_invalid" | "result_too_large";
+  | "tab_missing" | "tab_not_ready" | "tool_args_invalid" | "result_too_large"
+  | "locator_not_found" | "locator_ambiguous" | "stale_ref" | "element_not_actionable" | "tab_busy" | "wait_timeout";
 export type PipeResponse = { ok: true; profile: ProfileInfo; value?: unknown; file?: ResponseFile }
   | { ok: false; code: ErrorCode; message: string; profile?: ProfileInfo };
 export type RelayRequest = { id: string } & PipeRequest;
@@ -92,7 +93,8 @@ export function base64ByteLength(data: string): number
 
 const errorCodes: readonly ErrorCode[] = ["access_off", "tool_unknown", "tool_denied", "permission_missing", "not_signed_in",
   "protocol_mismatch", "extension_disconnected", "extension_timeout", "extension_error", "profile_not_found",
-  "profile_ambiguous", "no_profiles", "output_required", "tab_missing", "tab_not_ready", "tool_args_invalid", "result_too_large"];
+  "profile_ambiguous", "no_profiles", "output_required", "tab_missing", "tab_not_ready", "tool_args_invalid", "result_too_large",
+  "locator_not_found", "locator_ambiguous", "stale_ref", "element_not_actionable", "tab_busy", "wait_timeout"];
 
 export function isResponse(value: unknown): value is PipeResponse
 {

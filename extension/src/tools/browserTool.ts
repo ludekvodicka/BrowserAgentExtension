@@ -1,7 +1,8 @@
 import type { ResponseFile, ToolFile } from "../../../shared/protocol.ts";
 
 export type ToolResult = { ok: true; value: unknown; file?: ResponseFile }
-  | { ok: false; code: "not_signed_in" | "extension_error" | "tab_missing" | "tab_not_ready" | "tool_args_invalid" | "result_too_large" | "permission_missing" | "tool_denied"; message: string };
+  | { ok: false; code: "not_signed_in" | "extension_error" | "tab_missing" | "tab_not_ready" | "tool_args_invalid" | "result_too_large" | "permission_missing" | "tool_denied"
+    | "locator_not_found" | "locator_ambiguous" | "stale_ref" | "element_not_actionable" | "tab_busy" | "wait_timeout"; message: string };
 
 export type ToolFailure = Extract<ToolResult, { ok: false }>;
 export type ToolContext = { caller: string };

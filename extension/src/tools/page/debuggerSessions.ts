@@ -3,6 +3,9 @@ import type { ToolFailure } from "../browserTool.ts";
 // sessionId addresses a child target, such as the process of a cross-origin frame.
 export type Send = (method: string, params?: Record<string, unknown>, sessionId?: string) => Promise<unknown>;
 export type ChildTarget = { sessionId: string; targetId: string; type: string; url: string };
+// An event of the tab's page target (no sessionId) or of one of its child targets.
+export type DebuggerEvent = { sessionId?: string; params: unknown };
+type Waiter = { tabId: number; method: string; done: (event: DebuggerEvent | undefined) => void };
 type TargetInfo = { targetId: string; type: string; url: string };
 type Debugger = Pick<typeof chrome.debugger, "attach" | "detach" | "sendCommand">;
 type Timing = { idleMs: number; settleMs: number; pollMs: number; stoppedMs: number };
@@ -26,6 +29,7 @@ export class DebuggerSessions
   private detachReasons: Map<number, string>;
   private children: Map<number, Map<string, ChildTarget>>;
   private idleUntil: Map<number, number>;
+  private waiters: Set<Waiter>;
 
   constructor(api: () => Debugger, storage: () => Pick<typeof chrome.storage.session, "get" | "set">, timing: Partial<Timing> = {})
   {
@@ -36,6 +40,7 @@ export class DebuggerSessions
     this.detachReasons = new Map();
     this.children = new Map();
     this.idleUntil = new Map();
+    this.waiters = new Set();
   }
 
   state(): DebuggerState
@@ -138,10 +143,29 @@ export class DebuggerSessions
     }
   }
 
+  // Resolves with the next event of method on the tab, or undefined after ms. Call it before the command that causes the event.
+  nextEvent(tabId: number, method: string, ms: number): Promise<DebuggerEvent | undefined>
+  {
+    return new Promise(resolve =>
+    {
+      const waiter: Waiter = { tabId, method, done: event =>
+      {
+        this.waiters.delete(waiter);
+        clearTimeout(timer);
+        resolve(event);
+      } };
+      const timer = setTimeout(() => waiter.done(undefined), ms);
+      this.waiters.add(waiter);
+    });
+  }
+
   // chrome.debugger.onEvent: keeps the child targets of each attached tab, also of nested frames.
   event(source: chrome.debugger.DebuggerSession, method: string, params?: unknown): void
   {
     const tabId = source.tabId;
+    for (const waiter of this.waiters)
+      if (waiter.tabId === tabId && waiter.method === method)
+        waiter.done({ sessionId: source.sessionId, params });
     const children = tabId === undefined ? undefined : this.children.get(tabId);
     if (!children || typeof params !== "object" || params === null)
       return;

@@ -125,3 +125,36 @@ it("search page gives up when Gmail does not replace the list within 10 seconds"
   await vi.advanceTimersByTimeAsync(10_500);
   expect(await result).toEqual({ kind: "timeout" });
 });
+
+it.each([
+  [{}, "\"tabId\" and \"query\" are required"],
+  [{ query: "x" }, "\"tabId\" is required"],
+  [{ tabId: 5, limit: 0 }, "\"limit\" must be a number: a whole number from 1 to 100; got a number that does not fit"],
+  [{ tabId: "5", query: "x" }, "\"tabId\" must be a number"],
+  [{ tabId: 5, query: "x", folder: "inbox" }, "Unknown key \"folder\""],
+])("names the wrong key of %j", async (args, message) =>
+{
+  setup();
+  expect(await gmailSearch.run(args)).toMatchObject({ ok: false, code: "tool_args_invalid", message: expect.stringContaining(message) as unknown });
+});
+
+it("waits for a Gmail tab the agent has just opened to sign in", async () =>
+{
+  vi.useFakeTimers();
+  const s = setup();
+  s.get.mockImplementation((tabId: number) => Promise.resolve({ id: tabId, url: "", pendingUrl: "https://mail.google.com/mail/u/0/", status: "loading", discarded: false }));
+  let reads = 0;
+  s.executeScript.mockImplementation(injection => Promise.resolve([{ result: injection.world === "MAIN" ? ++reads < 4 ? { ...tabInfo, account: null } : tabInfo : found }]));
+  const result = gmailSearch.run({ tabId: 5, query: "x" });
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(await result).toMatchObject({ ok: true, value: { tabId: 5, account: "a@example.com" } });
+  expect(reads).toBe(4);
+});
+
+it("names the step that failed", async () =>
+{
+  const s = setup();
+  s.executeScript.mockImplementation(injection => injection.world === "MAIN" ? Promise.resolve([{ result: tabInfo }]) : Promise.reject(new Error("Frame was removed")));
+  expect(await gmailSearch.run({ tabId: 5, query: "x" })).toMatchObject({ ok: false, code: "extension_error",
+    message: expect.stringContaining("Could not search Gmail: the step \"show the search in tab 5\" failed") as unknown });
+});

@@ -1,6 +1,15 @@
 import { isRecord } from "../../shared/protocol.ts";
 import { siteAccess, webOrigin } from "./tools/page/siteAccess.ts";
 
+function itemsOf(request: Record<string, unknown>, idRequired: boolean): { origin: string; id: string | null }[]
+{
+  const items = request.items;
+  if (!Array.isArray(items) || !items.length || items.length > 100 || !items.every(item => isRecord(item) && webOrigin(item.origin) === item.origin
+    && (typeof item.id === "string" || !idRequired && item.id === null)))
+    throw new Error("Invalid site decision.");
+  return items as { origin: string; id: string | null }[];
+}
+
 export async function siteAccessMessage(request: unknown)
 {
   if (!isRecord(request))
@@ -10,15 +19,13 @@ export async function siteAccessMessage(request: unknown)
   {
     case "read": break;
     case "approve-start":
-      if (!origin || origin !== request.origin || !(typeof request.id === "string" || request.id === null))
-        throw new Error("Invalid site approval.");
-      await siteAccess.beginApproval(origin, request.id);
+      for (const item of itemsOf(request, false))
+        await siteAccess.markApproval(item.origin, item.id);
       break;
     case "approve-finish": await siteAccess.completeApprovals(); break;
     case "deny":
-      if (!origin || typeof request.id !== "string")
-        throw new Error("Invalid site denial.");
-      await siteAccess.deny(origin, request.id);
+      for (const item of itemsOf(request, true))
+        await siteAccess.deny(item.origin, item.id!);
       break;
     case "remove":
       if (!origin)

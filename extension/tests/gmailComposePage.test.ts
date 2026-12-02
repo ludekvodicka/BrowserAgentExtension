@@ -2,6 +2,7 @@ import { runInThisContext } from "node:vm";
 import { JSDOM } from "jsdom";
 import { expect, it } from "vitest";
 import { gmailComposePage } from "../src/tools/appdata/gmail/gmailComposePage.ts";
+import type { GmailComposeRequest } from "../src/tools/appdata/gmail/gmailComposePage.ts";
 
 // A conversation of three messages: my own (Bcc to Jana), Jana's collapsed one and Jan's expanded last one.
 const conversation = `<div role="main"><div role="list">
@@ -15,7 +16,7 @@ const conversation = `<div role="main"><div role="list">
 const janaMessage = conversation.match(/<div role="listitem" id="jana">[\s\S]*?<\/button><\/div><\/div>/)![0];
 const bubbled = conversation.replace(janaMessage, `<div class="kQ adv"><span class="adx" role="button">1</span></div>`);
 
-function page(recipient: string, html = conversation)
+function page(recipient: string, html = conversation, discardable = true)
 {
   const dom = new JSDOM(html);
   const { window } = dom;
@@ -34,10 +35,12 @@ function page(recipient: string, html = conversation)
       target.parentElement!.outerHTML = janaMessage;
     if (target.className === "kv")
       document.querySelector("#jana .content")!.removeAttribute("hidden");
+    if (target.id === "discard-new")
+      target.closest("table")!.parentElement!.remove();
     if (target.id.endsWith("-reply"))
     {
       const compose = document.createElement("div");
-      compose.innerHTML = `<div class="afV" data-hovercard-id="${recipient}" hidden>${recipient}</div><table><tr><td><div contenteditable="true" role="textbox"></div><div command="Files"></div></td></tr></table>`;
+      compose.innerHTML = `<div class="afV" data-hovercard-id="${recipient}" hidden>${recipient}</div><table><tr><td><div contenteditable="true" role="textbox"></div><div command="Files"></div>${discardable ? `<div role="button" class="oh" id="discard-new"></div>` : ""}</td></tr></table>`;
       document.body.append(compose);
       editor = compose.querySelector("[role='textbox']");
     }
@@ -47,24 +50,42 @@ function page(recipient: string, html = conversation)
     editor!.textContent += command === "insertText" ? value! : "\n";
     return true;
   };
-  const run = (runInThisContext(`((document, window, MouseEvent, getSelection, CSS) => (${gmailComposePage.toString()}))`) as
+  const compose = (runInThisContext(`((document, window, MouseEvent, getSelection, CSS) => (${gmailComposePage.toString()}))`) as
     (...args: unknown[]) => typeof gmailComposePage)(document, window, window.MouseEvent, () => window.getSelection(), { escape: (value: string) => value });
+  const run = (reply: GmailComposeRequest["reply"], body: string | null, files: GmailComposeRequest["files"], from: string | null = null, replaceDraft = false,
+    typeBody = true) => compose({ reply, body, typeBody, files, from, replaceDraft });
   return { run, pressed, document, editor: () => editor, onPress: (id: string, handler: (target: HTMLElement) => void) => handlers.set(id, handler) };
 }
 
 it("expands the sender's collapsed message and replies through its own reply button", async () =>
 {
   const p = page("jana@example.com");
-  expect(await p.run("reply", "Dobrý den,\nděkuji.", [], "Jana@Example.com")).toEqual({ kind: "filled", attached: [], discarded: 0 });
+  expect(await p.run("reply", "Dobrý den,\nděkuji.", [], "Jana@Example.com")).toEqual({ kind: "filled", attached: [], discarded: 0, bodyVerified: true });
   expect(p.pressed).toEqual(["kv", "jana-reply"]);
   expect(p.editor()!.textContent).toBe("Dobrý den,\nděkuji.");
 });
 
-it("types nothing when the opened reply does not show the sender among its recipients", async () =>
+it("types nothing and discards the reply it opened when that reply does not show the sender among its recipients", async () =>
 {
   const p = page("other@example.com");
-  expect(await p.run("reply", "x", [], "jana@example.com")).toEqual({ kind: "other_recipient" });
+  expect(await p.run("reply", "x", [], "jana@example.com")).toEqual({ kind: "other_recipient", discarded: true });
+  expect(p.pressed).toEqual(["kv", "jana-reply", "discard-new"]);
   expect(p.editor()!.textContent).toBe("");
+  expect(p.editor()!.isConnected).toBe(false);
+});
+
+it("reports a wrong reply it could not discard", async () =>
+{
+  const p = page("other@example.com", conversation, false);
+  expect(await p.run("reply", "x", [], "jana@example.com")).toEqual({ kind: "other_recipient", discarded: false });
+  expect(p.editor()!.isConnected).toBe(true);
+});
+
+it("never presses the discard button of another open draft when the new reply has none", async () =>
+{
+  const p = page("other@example.com", drafted, false);
+  expect(await p.run("reply", "x", [], "jan@example.com")).toEqual({ kind: "other_recipient", discarded: false });
+  expect(p.pressed).toEqual(["jan-reply"]);
 });
 
 it("refuses a sender that has no message in the conversation", async () =>
@@ -77,7 +98,7 @@ it("refuses a sender that has no message in the conversation", async () =>
 it("opens the count bubble that hides the sender's message first", async () =>
 {
   const p = page("jana@example.com", bubbled);
-  expect(await p.run("reply", "x", [], "jana@example.com")).toEqual({ kind: "filled", attached: [], discarded: 0 });
+  expect(await p.run("reply", "x", [], "jana@example.com")).toEqual({ kind: "filled", attached: [], discarded: 0, bodyVerified: true });
   expect(p.pressed).toEqual(["adx", "kv", "jana-reply"]);
 });
 
@@ -90,7 +111,7 @@ it("discards the open drafts to the sender before it opens the new reply", async
 {
   const p = page("jan@example.com", drafted);
   p.onPress("discard-jan", target => target.closest("[role='region']")!.remove());
-  expect(await p.run("reply", "Nový text", [], "jan@example.com", true)).toEqual({ kind: "filled", attached: [], discarded: 1 });
+  expect(await p.run("reply", "Nový text", [], "jan@example.com", true)).toEqual({ kind: "filled", attached: [], discarded: 1, bodyVerified: true });
   expect(p.pressed).toEqual(["discard-jan", "jan-reply"]);
   expect(p.document.querySelector("#draft-other")).not.toBeNull();
   expect(p.editor()!.textContent).toBe("Nový text");
@@ -109,4 +130,20 @@ it("types nothing when a draft stays open after its discard button", async () =>
   expect(await p.run("reply", "x", [], "jan@example.com", true)).toEqual({ kind: "no_discard" });
   expect(p.pressed).toEqual(["discard-jan"]);
   expect(p.editor()).toBeNull();
+});
+
+it("reads the typed body back and reports text that differs", async () =>
+{
+  const p = page("jan@example.com");
+  expect(await p.run("reply", "Dobrý den", [], "jan@example.com")).toMatchObject({ kind: "filled", bodyVerified: true });
+  const q = page("jan@example.com");
+  q.document.execCommand = () => true;
+  expect(await q.run("reply", "Dobrý den", [], "jan@example.com")).toMatchObject({ kind: "filled", bodyVerified: false });
+});
+
+it("only reads a compose body back without typing it, and reports no body as null", async () =>
+{
+  const dom = page("x@example.com", `<div role="main"><table><tr><td><div contenteditable="true" role="textbox">Dobrý den,\u00a0\nposílám.</div></td></tr></table></div>`);
+  expect(await dom.run(null, "Dobrý den,\nposílám.", [], null, false, false)).toEqual({ kind: "filled", attached: [], discarded: 0, bodyVerified: true });
+  expect(await dom.run(null, null, [], null, false, false)).toEqual({ kind: "filled", attached: [], discarded: 0, bodyVerified: null });
 });

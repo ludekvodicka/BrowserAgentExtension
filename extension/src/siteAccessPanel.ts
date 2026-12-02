@@ -53,36 +53,55 @@ export async function mountSiteAccess(document: Document, container: HTMLElement
     node.className = className;
     return node;
   }
-  async function approve(origin: string, id: string | null): Promise<void>
+  async function approve(items: { origin: string; id: string | null }[]): Promise<void>
   {
-    const requested = permissions.request({ origins: [hostPattern(origin)] });
-    const started = send("approve-start", { origin, id });
+    const requested = permissions.request({ origins: [...new Set(items.map(item => hostPattern(item.origin)))] });
+    const started = send("approve-start", { items });
     const granted = await requested;
     const result = await started;
     if (granted)
       await send("approve-finish");
     else
     {
-      const site = result.sites.find(site => site.origin === origin);
-      if (site)
-        await send("deny", { origin, id: site.id });
+      const declined = result.sites.filter(site => items.some(item => item.origin === site.origin) && site.status === "pending_approval");
+      if (declined.length)
+        await send("deny", { items: declined.map(site => ({ origin: site.origin, id: site.id })) });
       throw new Error("Browser site permission was declined.");
     }
   }
-  const decide = (site: SiteRequest) => [button("Deny", () => send("deny", { origin: site.origin, id: site.id }), "compact"),
-    button("Approve", () => approve(site.origin, site.id), "compact primary")];
+  const itemsOf = (sites: SiteRequest[]) => sites.map(site => ({ origin: site.origin, id: site.id }));
+  const groupOf = (site: SiteRequest, all: SiteRequest[]) => site.group
+    ? all.filter(item => item.group === site.group && item.status === "pending_approval") : [site];
+  const approveButton = (sites: SiteRequest[]) =>
+    button(sites.length > 1 ? `Approve all ${sites.length}` : "Approve", () => approve(itemsOf(sites)), "compact primary");
+  const decide = (sites: SiteRequest[]) => [button("Deny", () => send("deny", { items: itemsOf(sites) }), "compact"), approveButton(sites)];
 
   function renderWaiting(data: { sites: SiteRequest[]; currentOrigin: string | null }): void
   {
     container.replaceChildren();
+    const shown = new Set<SiteRequest>();
     for (const site of data.sites.filter(site => site.status === "pending_approval"))
     {
+      if (shown.has(site))
+        continue;
+      const group = groupOf(site, data.sites);
+      group.forEach(item => shown.add(item));
       const row = element("div", "", "waiting-row");
       row.dataset.pending = "site";
       const text = element("div");
-      text.append(element("strong", "Site access"), element("div", site.origin), element("div", `Asked by ${site.caller} · expires ${new Date(site.expiresAt).toLocaleTimeString()}`, "muted"));
+      text.append(element("strong", group.length > 1 ? `Site access · ${group.length} sites` : "Site access"));
+      // Each site of a group can be refused on its own: a page's markup chooses the frame origins an agent asks for.
+      for (const item of group)
+      {
+        const line = element("div", item.origin);
+        if (group.length > 1)
+          line.append(" ", button("Deny", () => send("deny", { items: itemsOf([item]) }), "compact"));
+        text.append(line);
+      }
+      const expires = Math.min(...group.map(item => item.expiresAt));
+      text.append(element("div", `Asked by ${[...new Set(group.map(item => item.caller))].join(", ")} · expires ${new Date(expires).toLocaleTimeString()}`, "muted"));
       const actions = element("div", "", "actions");
-      actions.append(...decide(site));
+      actions.append(...decide(group));
       row.append(text, actions);
       container.append(row);
     }
@@ -92,7 +111,7 @@ export async function mountSiteAccess(document: Document, container: HTMLElement
       const row = element("div", "", "waiting-row");
       const text = element("div");
       text.append(element("strong", "This tab"), element("div", current, "muted"));
-      row.append(text, button("Allow this site", () => approve(current, null), "compact"));
+      row.append(text, button("Allow this site", () => approve([{ origin: current, id: null }]), "compact"));
       container.append(row);
     }
   }
@@ -120,14 +139,18 @@ export async function mountSiteAccess(document: Document, container: HTMLElement
         row.className = "pending";
         row.dataset.pending = "site";
       }
-      row.insertCell().textContent = site.origin;
+      const group = groupOf(site, sites);
+      const originCell = row.insertCell();
+      originCell.textContent = site.origin;
+      if (site.status === "pending_approval" && group.length > 1)
+        originCell.append(element("div", `Asked together with ${group.filter(item => item !== site).map(item => item.origin).join(", ")}`, "muted"));
       row.insertCell().append(element("span", statusText[site.status], `pill ${site.status}`));
       row.insertCell().textContent = site.caller;
       row.insertCell().textContent = since(site.requestedAt);
       const actions = row.insertCell();
       actions.className = "actions";
       if (site.status === "pending_approval")
-        actions.append(...decide(site));
+        actions.append(...decide([site]), ...group.length > 1 ? [approveButton(group)] : []);
       else actions.append(button("Remove", () => send("remove", { origin: site.origin }), "compact"));
     }
     if (!shown.length)
@@ -164,10 +187,11 @@ export async function mountSiteAccess(document: Document, container: HTMLElement
         message.textContent = "Type a web address such as https://example.com.";
         return;
       }
-      run(() => approve(typed, null).then(() => { origin.value = ""; }));
+      run(() => approve([{ origin: typed, id: null }]).then(() => { origin.value = ""; }));
     });
     toolbar.append(filter, add);
-    const note = element("p", "Approval is exact: https://support.example does not cover another subdomain or port. A frame from another site needs its own row.", "muted");
+    const note = element("p", "Approval is exact: https://support.example does not cover another subdomain or port. A frame from another site needs its own row; "
+      + "when the agent asks for a page and its frames together, Approve all approves them in one step.", "muted");
     container.replaceChildren(info, counter, toolbar, table, note);
   }
 

@@ -40,6 +40,15 @@ it.each([[[]], ["x"], [{ account: "no-address" }], [{ account: 5 }], [{ account:
   expect(s.get).not.toHaveBeenCalled();
 });
 
+it("names the missing account of a threadId and the step that failed", async () =>
+{
+  const s = setup([{ id: 1, lastAccessed: 50, info: info("a@example.com", "thread-f:1") }]);
+  expect(await gmailThread.run({ threadId: "thread-f:1" })).toMatchObject({ code: "tool_args_invalid", message: expect.stringContaining("\"threadId\" needs \"account\" or \"tabId\"") as unknown });
+  s.executeScript.mockImplementation(injection => injection.world === "MAIN" ? Promise.resolve([{ result: info("a@example.com", "thread-f:1") }]) : Promise.resolve([]));
+  expect(await gmailThread.run({})).toMatchObject({ code: "extension_error",
+    message: expect.stringContaining("Could not read Gmail: the step \"read conversation thread-f:1 through tab 1\" failed (the script in tab 1 returned no result") as unknown });
+});
+
 it("reads the most recently viewed open conversation in an isolated script", async () =>
 {
   const s = setup([{ id: 1, lastAccessed: 50, info: info("a@example.com", "thread-f:1") }, { id: 2, lastAccessed: 90, info: info("b@gmail.com", "thread-f:2") },

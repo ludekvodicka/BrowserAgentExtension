@@ -15,7 +15,7 @@ pub const FILE_CHUNK_CHARS: usize = 800_000;
 pub const PIPE_PREFIX: &str = "browser-agent-";
 pub const HOST_NAME: &str = "com.ludekvodicka.browser_agent";
 
-const ERROR_CODES: [&str; 17] = [
+const ERROR_CODES: [&str; 23] = [
   "access_off",
   "tool_unknown",
   "tool_denied",
@@ -33,6 +33,12 @@ const ERROR_CODES: [&str; 17] = [
   "tab_not_ready",
   "tool_args_invalid",
   "result_too_large",
+  "locator_not_found",
+  "locator_ambiguous",
+  "stale_ref",
+  "element_not_actionable",
+  "tab_busy",
+  "wait_timeout",
 ];
 
 pub fn extension_id_from_key(key: &str) -> Option<String> {
@@ -271,6 +277,16 @@ mod tests {
     assert!(!is_response(&json!({ "ok": true, "profile": profile(), "file": { "data": "@@" } })));
     assert!(is_response(&json!({ "ok": false, "code": "tool_denied", "message": "no" })));
     assert!(!is_response(&json!({ "ok": false, "code": "invented", "message": "no" })));
+    for code in [
+      "locator_not_found",
+      "locator_ambiguous",
+      "stale_ref",
+      "element_not_actionable",
+      "tab_busy",
+      "wait_timeout",
+    ] {
+      assert!(is_response(&json!({ "ok": false, "code": code, "message": "no" })));
+    }
     assert!(!is_response(&json!({ "ok": true })));
     assert!(is_response_chunk(
       &json!({ "type": "responseChunk", "id": "1", "index": 0, "data": "QUJD" })

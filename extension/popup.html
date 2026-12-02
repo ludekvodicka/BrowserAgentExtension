@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Browser Agent</title>
   <style>
-    :root { color-scheme: light dark; font: 13px/1.45 system-ui, sans-serif; --accent: #2563eb; --ok: #16a34a; --bad: light-dark(#b91c1c, #f87171); --line: #8885; --card: light-dark(#f3f4f6, #ffffff0d); }
+    :root { color-scheme: light dark; font: 13px/1.45 system-ui, sans-serif; --accent: #2563eb; --ok: #16a34a; --bad: light-dark(#b91c1c, #f87171); --warn: light-dark(#b45309, #fbbf24); --line: #8885; --card: light-dark(#f3f4f6, #ffffff0d); }
     body { width: 380px; margin: 0; box-sizing: border-box; overflow-wrap: anywhere; }
     header { display: flex; align-items: center; gap: 8px; padding: 12px 14px 8px; border-bottom: 1px solid var(--line); }
     h1 { margin: 0; font-size: 16px; } #header-label { flex: 1; }
@@ -23,7 +23,7 @@
     .muted { opacity: .7; font-size: 12px; } .row { display: flex; gap: 8px; align-items: center; }
     .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--bad); flex: 0 0 auto; } .dot.on { background: var(--ok); }
     .facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 8px 0; } .facts dt { opacity: .7; } .facts dd { margin: 0; text-align: right; }
-    .ok { color: var(--ok); } .refused { color: var(--bad); }
+    .ok { color: var(--ok); } .refused { color: var(--bad); } .agent-error { color: var(--warn); }
     #error { color: var(--bad); } [hidden] { display: none !important; }
     code { font-size: 11px; } ol { list-style: none; padding: 0; margin: 4px 0; }
     #requests li { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 12px; }

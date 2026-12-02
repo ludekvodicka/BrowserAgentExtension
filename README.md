@@ -18,7 +18,10 @@ the agent must leave the final Send or Submit to you.
 |---|---|---|
 | Slack | Read workspace data | Channel history, thread replies, channel and user details from the signed-in workspace, read-only |
 | Slack | Session cookies | The Slack session cookies, written only into a file the agent names, never printed |
-| Outlook | Read mail | Mail folders and their messages from Outlook on the web, read-only |
+| Outlook | Read mail | Mail folders, their messages, the message open in Outlook and its attachment list, read-only |
+| Outlook | Create a draft | A new message in Outlook's Drafts folder with To, Cc, Bcc, subject, plain text and attached files. You send it |
+| Outlook | Draft a reply | Outlook's own reply or reply-all draft to a message, with the text above the quote and attached files. You send it |
+| Outlook | Save an attachment | One attachment of a message, written only into a file the agent names, without the browser's Save dialog |
 | Gmail | Search conversations | The conversations a Gmail search finds, shown in a Gmail tab the agent names: thread ID, subject, senders, date, read-only |
 | Gmail | Read the open conversation | The text of the Gmail conversation open in a tab, or of one conversation the search found, read-only |
 | Gmail | Save attachments | The attachments of that conversation, saved into the browser's download folder |
@@ -237,7 +240,8 @@ replaces the previous one in that frame. `click` with `"newTab":true` works like
 on a link: the extension opens the link's http(s) address in a background tab next to the page and
 returns its `newTabId`; the page itself stays where it is. It refuses an element that is not a link.
 It needs only the Page control switch, not the Tabs tool. Each action targets one `ref`, one unique CSS
-`selector`, or `role` plus exact accessible `name`. A ref identifies its frame; fallback locators
+`selector`, `role` plus exact accessible `name`, `role` plus `query`, or a `query` alone (a unique,
+case-insensitive part of the accessible name, value or placeholder). A ref identifies its frame; fallback locators
 default to the top frame, or use a `frameId` from the last snapshot. Scrolling without a locator
 scrolls the page. Native text editing and common keyboard defaults are emulated; synthetic pointer
 events do not move the physical mouse or force CSS `:hover`.
@@ -252,11 +256,15 @@ animation frames, so many menus do not open there: the value then carries `hidde
 `"activate":true` brings the tab to the front of its window first. Where no element has a name,
 such as the page body of an online word processor, `click` and `hover` take a point
 `"at":{"x":…,"y":…}` in CSS pixels of the visible page, and the value names the element that was
-clicked. `page.capture` supports JPEG or PNG and optional `clip` (`{x, y, width, height}`) without
+clicked. `upload` with `--file` clicks a file input, or the control that opens one, with the
+browser's file dialog intercepted and puts the files into that input, so no dialog appears.
+`page.capture` supports JPEG or PNG and optional `clip` (`{x, y, width, height}`) without
 needing the icon click, plus viewport size and image scale; passing `--out <file>.jpg` or `.png`
 writes the decoded image file directly. `page.waitFor` waits up to 12 seconds for text or a control
 to become visible or hidden. `page.read` accepts the same locators, or reads the top page without
-one. Its `limit` is 1 to 100,000 characters; `page.snapshot` accepts `limit` up to 1,000 and
+one; fields give their current value, `nth` or `all:true` read one or every match of a locator,
+`includeHidden:true` also reads elements that are not drawn, and an empty top page with frames
+returns a `hint`. Its `limit` is 1 to 100,000 characters; `page.snapshot` accepts `limit` up to 1,000 and
 optional `frameId`, `role`, `query`, `selector` and `includeRect` filters, reporting ARIA states
 (`expanded`, `pressed`, `selected`), `placeholder` and optional element `rect`, while keeping the
 last 4 snapshot generations per page URL.
@@ -300,6 +308,8 @@ The agent uses the `browser-agent` command line from a checkout of this reposito
 node cli/browserAgent.ts list
 node cli/browserAgent.ts call work appdata.slack.cookies --out <file> --caller <name>
 node cli/browserAgent.ts call work meetings.web.googleMeet --caller manual
+node cli/browserAgent.ts tabs --url support.example --caller manual
+node cli/browserAgent.ts wait-access work --url https://support.example --timeout 300 --caller manual
 ```
 
 `list` shows the profiles whose browser window runs, with their labels and tools. `call` names a
@@ -309,10 +319,15 @@ profile header (`instanceId`, `label`, `extensionVersion`) with the result.
 - A tool marked `sensitive` writes its value only into the `--out` file; the CLI never prints it.
 - `--args '<json>'` passes the tool's arguments. For example, `appdata.gmail.reply` takes `body`, and
   either `replyAll: true` or `from: "<sender address>"` to answer that sender's latest message in a
-  longer conversation.
+  longer conversation. `--args-file <path>` reads the same JSON from a UTF-8 file and `--args -`
+  from stdin, for text with line breaks or diacritics.
 - `--file <path>`, repeatable, passes local files to a tool that accepts them (the Gmail draft and
-  reply tools), at most 25 MB together.
-- Exit codes: `0` success, `2` usage, `3` refusal with `{ "ok": false, "code", "message" }` on stdout.
+  reply tools, and `page.input` with `upload`), at most 25 MB together.
+- `tabs` lists the page tabs of every connected profile, optionally only those whose URL contains
+  `--url`. `wait-access` waits, with a bounded `--timeout`, until you approve a site (`--url`) or
+  debug access (`--debug <reason>`).
+- Exit codes: `0` success, `2` usage, `3` refusal with `{ "ok": false, "code", "message" }` on stdout
+  and the line `<code>: <message>` on stderr.
   A refusal names its reason, for example `access_off` or `tool_denied`, so the agent can tell you
   which switch to turn on.
 

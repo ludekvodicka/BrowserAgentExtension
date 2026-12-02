@@ -10,9 +10,10 @@ import { pageDocument } from "../src/tools/page/pageDocument.ts";
 import type { PageCommand, PageDocumentResult } from "../src/tools/page/pageDocument.ts";
 import { pageTools } from "../src/tools/page/pageTools.ts";
 import { hostPattern, SiteAccess } from "../src/tools/page/siteAccess.ts";
-import { trustedPageTools } from "../src/tools/page/trustedTools.ts";
+import { setInputFiles, trustedPageTools } from "../src/tools/page/trustedTools.ts";
 import { jpegSize, keyEvents, pngSize, typingSteps } from "../src/tools/page/trustedInput.ts";
 import { protocolVersion } from "../../shared/protocol.ts";
+import type { ToolFile } from "../../shared/protocol.ts";
 
 type Box = { left: number; top: number; width: number; height: number };
 const windows: JSDOM[] = [];
@@ -122,11 +123,11 @@ it("locates the visible centre of an element, refuses covered, disabled and off-
 {
   const p = page(`<button data-box="10,20,100,40">Track changes</button><div data-box="300,300,50,50" id="cover-host"><button data-box="300,300,50,50">Under</button></div>
     <div data-box="300,300,50,50" id="overlay">Overlay</div><button disabled data-box="0,500,10,10">Off</button><button data-box="0,0,0,0">Gone</button><button data-box="900,700,200,200">Edge</button>`);
-  expect(p.execute(locate({ locator: { selector: "button:not([disabled])" } }))).toMatchObject({ code: "tab_not_ready" });
+  expect(p.execute(locate({ locator: { selector: "button:not([disabled])" } }))).toMatchObject({ code: "locator_ambiguous" });
   expect(p.execute(locate({ locator: { role: "button", name: "Track changes" } }))).toEqual({ ok: true, status: "located", point: { x: 60, y: 40 }, hidden: false, url: "https://support.example/doc", target: "button \"Track changes\"" });
   expect(p.scrollIntoView).not.toHaveBeenCalled();
-  expect(p.execute(locate({ locator: { role: "button", name: "Under" } }))).toMatchObject({ code: "tab_not_ready", message: expect.stringContaining("\"Overlay\" covers button \"Under\"") as unknown });
-  expect(p.execute(locate({ locator: { role: "button", name: "Off" } }))).toMatchObject({ code: "tab_not_ready", message: expect.stringContaining("disabled") as unknown });
+  expect(p.execute(locate({ locator: { role: "button", name: "Under" } }))).toMatchObject({ code: "element_not_actionable", message: expect.stringContaining("\"Overlay\" covers button \"Under\"") as unknown });
+  expect(p.execute(locate({ locator: { role: "button", name: "Off" } }))).toMatchObject({ code: "element_not_actionable", message: expect.stringContaining("disabled") as unknown });
   // The element sticks out of the 1024x768 jsdom viewport: it is scrolled to the centre and clicked in its visible part.
   expect(p.execute(locate({ locator: { role: "button", name: "Edge" } }))).toMatchObject({ ok: true, point: { x: 962, y: 734 } });
   expect(p.scrollIntoView).toHaveBeenCalledWith({ block: "center", inline: "center", behavior: "instant" });
@@ -138,7 +139,7 @@ it("verifies that the trusted pointer reached the element and ignores untrusted 
   const p = page("<span data-box=\"0,0,200,100\" id=\"menu\"><button data-box=\"10,10,80,30\">Open<b data-box=\"20,15,10,10\">icon</b></button></span>");
   expect(p.execute(locate({ locator: { role: "button", name: "Openicon" } }))).toMatchObject({ point: { x: 50, y: 25 } });
   p.document.querySelector("button")!.dispatchEvent(new p.win.MouseEvent("mousemove", { bubbles: true }));
-  expect(p.execute({ ...locate(), operation: "verify" })).toMatchObject({ code: "tab_not_ready", message: expect.stringContaining("No trusted pointer event") as unknown });
+  expect(p.execute({ ...locate(), operation: "verify" })).toMatchObject({ code: "element_not_actionable", message: expect.stringContaining("No trusted pointer event") as unknown });
   p.trustedMove(150, 80);
   expect(p.execute({ ...locate(), operation: "verify" })).toMatchObject({ message: expect.stringContaining("reached span \"") as unknown });
   p.trustedMove(25, 20);
@@ -292,7 +293,7 @@ async function setupDispatch(frames: Record<number, ReturnType<typeof page>>)
   const storage = chrome.storage.local;
   const log = new RequestLog(storage);
   const dispatch = createDispatcher(new ProfileState(storage), log, [...pageTools, ...trustedPageTools], chrome.permissions, chrome.action, "0.7.0");
-  const call = (tool: string, args: unknown) => dispatch({ id: "test", protocolVersion, op: "call", caller: "tester", tool, args });
+  const call = (tool: string, args: unknown, files?: ToolFile[]) => dispatch({ id: "test", protocolVersion, op: "call", caller: "tester", tool, args, ...(files ? { files } : {}) });
   const snapshot = await call("page.snapshot", { tabId: 7 });
   return { call, log, refs: snapshot.ok && "value" in snapshot ? (snapshot.value as { elements: { ref: string; role: string; name: string }[] }).elements : [] };
 }
@@ -323,7 +324,7 @@ it("clicks a ref with trusted mouse events after the pointer check, and refuses 
     }
     return {};
   };
-  expect(await call("page.input", { tabId: 7, selector: "button:nth-of-type(2)", action: "click" })).toMatchObject({ ok: false, code: "tab_not_ready",
+  expect(await call("page.input", { tabId: 7, selector: "button:nth-of-type(2)", action: "click" })).toMatchObject({ ok: false, code: "element_not_actionable",
     message: expect.stringContaining("reached div \"Overlay\" instead of button \"Track changes\"") as unknown });
   expect(sent.some(item => item.params?.type === "mousePressed")).toBe(false);
 });
@@ -398,7 +399,7 @@ it("runs a batch of trusted steps in one session and stops on the first failing 
     { action: "press", key: "Escape" },
     { action: "click", selector: "#missing" },
     { action: "type", text: "never" },
-  ] })).toMatchObject({ ok: false, code: "tab_not_ready", message: expect.stringContaining("Step 2/3 (click) failed:") as unknown });
+  ] })).toMatchObject({ ok: false, code: "locator_not_found", message: expect.stringContaining("Step 2/3 (click) failed:") as unknown });
 });
 
 it.each([
@@ -420,6 +421,10 @@ it.each([
   [{ tabId: 7, steps: [] }, "non-empty array"],
   [{ tabId: 7, steps: [{ action: "press", key: "Escape" }], action: "press" }, "either steps or a single action"],
   [{ tabId: 7, steps: [{ action: "wait", ms: 6000 }, { action: "wait", ms: 5000 }] }, "Total wait time"],
+  [{ tabId: 7, action: "upload" }, "upload needs a ref"],
+  [{ tabId: 7, action: "upload", selector: "input" }, "pass each with --file"],
+  [{ tabId: 7, action: "upload", selector: "input", clickCount: 2 }, "Unknown argument"],
+  [{ tabId: 7, steps: [{ action: "upload", selector: "input" }] }, "not inside steps"],
 ])("refuses page.input arguments %j", async (args, message) =>
 {
   expect(await trustedPageTools[0].run(args)).toMatchObject({ ok: false, code: "tool_args_invalid", message: expect.stringContaining(message) as unknown });
@@ -479,7 +484,7 @@ it("sends pointer input straight to a cross-origin frame's own debugger target, 
   sent = [];
   expect(await call("page.input", { tabId: 7, ref: mode.ref, action: "hover" })).toMatchObject({ ok: true, value: { route: "page", point: { x: 400, y: 300 } } });
   expect(sent.find(item => item.method === "Page.captureScreenshot")!.params).toMatchObject({ clip: { width: 1, height: 1 } });
-  expect(await call("page.input", { tabId: 7, action: "click", at: { x: 1200, y: 10 } })).toMatchObject({ code: "tab_not_ready", message: expect.stringContaining("outside the visible page") as unknown });
+  expect(await call("page.input", { tabId: 7, action: "click", at: { x: 1200, y: 10 } })).toMatchObject({ code: "element_not_actionable", message: expect.stringContaining("outside the visible page") as unknown });
 });
 
 it("captures an approved page through the debugger into a sensitive value and discards it when the page changed", async () =>
@@ -545,5 +550,129 @@ it("locates the element drawn at a point even when it is hidden from assistive t
 {
   const p = page("<div aria-hidden=\"true\" data-box=\"0,0,400,300\"><span data-box=\"20,20,200,20\">Paragraph text</span></div>");
   expect(p.execute(locate({ at: { x: 30, y: 25 } }))).toMatchObject({ ok: true, point: { x: 30, y: 25 }, target: "span \"Paragraph text\"" });
-  expect(p.execute(locate({ at: { x: 900, y: 700 } }))).toMatchObject({ code: "tab_not_ready", message: expect.stringContaining("Nothing is drawn") as unknown });
+  expect(p.execute(locate({ at: { x: 900, y: 700 } }))).toMatchObject({ code: "locator_not_found", message: expect.stringContaining("Nothing is drawn") as unknown });
+});
+
+const fileOf = (name: string, text: string): ToolFile => ({ name, data: Buffer.from(text).toString("base64") });
+
+it("refuses files for every page.input action except upload", async () =>
+{
+  const run = (args: unknown, files: ToolFile[]) => trustedPageTools[0].run(args, files);
+  expect(trustedPageTools[0].acceptsFiles).toBe(true);
+  expect(await run({ tabId: 7, action: "click", selector: "button" }, [fileOf("a.txt", "a")])).toMatchObject({ code: "tool_args_invalid", message: expect.stringContaining("Only the upload action takes files") as unknown });
+  expect(await run({ tabId: 7, steps: [{ action: "press", key: "Escape" }] }, [fileOf("a.txt", "a")])).toMatchObject({ code: "tool_args_invalid" });
+  expect(chrome.debugger.attach).not.toHaveBeenCalled();
+});
+
+it("uploads the --file files into the file input that a trusted click opens, with the browser's file dialog intercepted", async () =>
+{
+  const top = page("<button data-box=\"10,20,100,40\">Upload</button>");
+  const { call, refs, log } = await setupDispatch({ 0: top });
+  const files = [fileOf("smlouva.docx", "contract body"), fileOf("příloha.pdf", "attachment body")];
+  onCommand = (method, params) =>
+  {
+    if (method === "Target.setAutoAttach" && !sent.at(-1)!.sessionId)
+      debuggerSessions.event({ tabId: 7 }, "Target.attachedToTarget", { sessionId: "S1", targetInfo: { targetId: "T1", type: "iframe", url: "https://editor.example/doc" } });
+    if (method === "Input.dispatchMouseEvent" && params?.type === "mouseMoved")
+      top.trustedMove(params.x as number, params.y as number);
+    if (method === "Input.dispatchMouseEvent" && params?.type === "mouseReleased")
+      debuggerSessions.event({ tabId: 7 }, "Page.fileChooserOpened", { frameId: "F0", mode: "selectMultiple", backendNodeId: 42 });
+    if (method === "Page.createIsolatedWorld")
+      return { executionContextId: 5 };
+    if (method === "DOM.resolveNode")
+      return { object: { objectId: "O1" } };
+    if (method === "Runtime.callFunctionOn")
+      return { result: { value: (params!.arguments as { value: ToolFile[] }[])[0].value.map(file => file.name) } };
+    return {};
+  };
+  const upload = refs.find(element => element.name === "Upload")!;
+  expect(await call("page.input", { tabId: 7, ref: upload.ref, action: "upload" }, files)).toMatchObject({ ok: true,
+    value: { status: "uploaded", trusted: true, tabId: 7, action: "upload", frameId: 0, target: "button \"Upload\"", files: ["smlouva.docx", "příloha.pdf"] } });
+  const steps = sent.filter(item => !["Page.getLayoutMetrics", "Target.setAutoAttach"].includes(item.method) && item.params?.type !== "mouseMoved");
+  expect(steps.map(item => [item.method, item.sessionId, item.params?.enabled ?? item.params?.type])).toEqual([
+    ["Page.enable", undefined, undefined], ["Page.enable", "S1", undefined],
+    ["Page.setInterceptFileChooserDialog", undefined, true], ["Page.setInterceptFileChooserDialog", "S1", true],
+    ["Input.dispatchMouseEvent", undefined, "mousePressed"], ["Input.dispatchMouseEvent", undefined, "mouseReleased"],
+    ["Page.createIsolatedWorld", undefined, undefined], ["DOM.resolveNode", undefined, undefined], ["Runtime.callFunctionOn", undefined, undefined],
+    ["Page.setInterceptFileChooserDialog", undefined, false], ["Page.setInterceptFileChooserDialog", "S1", false]]);
+  expect(steps.find(item => item.method === "Page.createIsolatedWorld")!.params).toMatchObject({ frameId: "F0" });
+  expect(steps.find(item => item.method === "DOM.resolveNode")!.params).toEqual({ backendNodeId: 42, executionContextId: 5 });
+  expect(steps.find(item => item.method === "Runtime.callFunctionOn")!.params).toMatchObject({ objectId: "O1", arguments: [{ value: files }], returnByValue: true });
+  expect(JSON.stringify(await log.read())).not.toContain(files[0].data);
+});
+
+it("sets the files in a cross-origin frame through the frame's own debugger target", async () =>
+{
+  const top = page("<button data-box=\"10,20,100,40\">Upload</button>");
+  const { call, refs } = await setupDispatch({ 0: top });
+  onCommand = (method, params) =>
+  {
+    if (method === "Input.dispatchMouseEvent" && params?.type === "mouseMoved")
+      top.trustedMove(params.x as number, params.y as number);
+    if (method === "Input.dispatchMouseEvent" && params?.type === "mouseReleased")
+      debuggerSessions.event({ tabId: 7, sessionId: "S2" }, "Page.fileChooserOpened", { frameId: "F2", mode: "selectSingle", backendNodeId: 9 });
+    if (method === "Page.createIsolatedWorld")
+      return { executionContextId: 3 };
+    if (method === "DOM.resolveNode")
+      return { object: { objectId: "O2" } };
+    return method === "Runtime.callFunctionOn" ? { result: { value: ["a.txt"] } } : {};
+  };
+  const upload = refs.find(element => element.name === "Upload")!;
+  expect(await call("page.input", { tabId: 7, ref: upload.ref, action: "upload" }, [fileOf("a.txt", "a")])).toMatchObject({ ok: true, value: { files: ["a.txt"] } });
+  expect(sent.filter(item => ["Page.createIsolatedWorld", "DOM.resolveNode", "Runtime.callFunctionOn"].includes(item.method)).map(item => item.sessionId)).toEqual(["S2", "S2", "S2"]);
+});
+
+it("refuses an upload when the click opens no file chooser, a single-file input gets several files, or the input refuses them", async () =>
+{
+  const top = page("<button data-box=\"10,20,100,40\">Upload</button><span data-box=\"10,100,100,40\">Label</span>");
+  const { call, refs } = await setupDispatch({ 0: top });
+  const next = debuggerSessions.nextEvent.bind(debuggerSessions);
+  vi.spyOn(debuggerSessions, "nextEvent").mockImplementation((tabId, method) => next(tabId, method, 20));
+  let chooser: Record<string, unknown> | null = null;
+  onCommand = (method, params) =>
+  {
+    if (method === "Input.dispatchMouseEvent" && params?.type === "mouseMoved")
+      top.trustedMove(params.x as number, params.y as number);
+    if (method === "Input.dispatchMouseEvent" && params?.type === "mouseReleased" && chooser)
+      debuggerSessions.event({ tabId: 7 }, "Page.fileChooserOpened", chooser);
+    if (method === "Page.createIsolatedWorld")
+      return { executionContextId: 5 };
+    if (method === "DOM.resolveNode")
+      return { object: { objectId: "O1" } };
+    return method === "Runtime.callFunctionOn" ? { result: { type: "undefined" }, exceptionDetails: { text: "Uncaught" } } : {};
+  };
+  expect(await call("page.input", { tabId: 7, selector: "span", action: "upload" }, [fileOf("a.txt", "a")])).toMatchObject({ ok: false, code: "tab_not_ready",
+    message: expect.stringContaining("span \"Label\" opened no file chooser") as unknown });
+  expect(sent.at(-1)).toMatchObject({ method: "Page.setInterceptFileChooserDialog", params: { enabled: false } });
+  chooser = { frameId: "F0", mode: "selectSingle", backendNodeId: 42 };
+  sent = [];
+  const upload = refs.find(element => element.name === "Upload")!;
+  expect(await call("page.input", { tabId: 7, ref: upload.ref, action: "upload" }, [fileOf("a.txt", "a"), fileOf("b.txt", "b")])).toMatchObject({ ok: false,
+    message: expect.stringContaining("takes one file, and 2 were passed") as unknown });
+  expect(sent.some(item => item.method === "Runtime.callFunctionOn")).toBe(false);
+  expect(sent.at(-1)).toMatchObject({ method: "Page.setInterceptFileChooserDialog", params: { enabled: false } });
+  expect(await call("page.input", { tabId: 7, ref: upload.ref, action: "upload" }, [fileOf("a.txt", "a")])).toMatchObject({ ok: false,
+    message: expect.stringContaining("did not take the files: Uncaught") as unknown });
+});
+
+it("sets the files on the input and fires input and change as a person's choice does", async () =>
+{
+  const p = page("<input type=\"file\" multiple>");
+  class Transfer
+  {
+    list: File[] = [];
+    items = { add: (file: File) => this.list.push(file) };
+    get files() { return this.list; }
+  }
+  Object.assign(p.win, { DataTransfer: Transfer });
+  const input = p.document.querySelector("input")!;
+  let chosen: File[] = [];
+  Object.defineProperty(input, "files", { get: () => chosen, set: (value: File[]) => { chosen = value; } });
+  const events: string[] = [];
+  for (const type of ["input", "change"])
+    p.document.addEventListener(type, event => events.push(`${event.type} ${event.bubbles}`));
+  const set = p.win.eval(`(${setInputFiles.toString()})`) as (this: HTMLInputElement, files: ToolFile[]) => string[];
+  expect(set.call(input, [fileOf("zpráva.txt", "Dobrý den")])).toEqual(["zpráva.txt"]);
+  expect(await chosen[0].text()).toBe("Dobrý den");
+  expect(events).toEqual(["input true", "change true"]);
 });

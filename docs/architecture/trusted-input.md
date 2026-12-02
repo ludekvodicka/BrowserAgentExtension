@@ -46,13 +46,14 @@ idle session detaches. The popup shows the same state in its facts.
 ## Behavior
 
 - **Tools:** `page.input` with actions `click` (`button` left, right or middle; `clickCount` 1 to 3),
-  `hover`, `type` (`text`), `fill` (`text`), `press` (`key`, optional `repeat` 1 to 100) and `scroll`
-  (`x`/`y` wheel offsets), or a batch `steps` array (1 to 50 steps, including `wait` with `ms`, total
+  `hover`, `type` (`text`), `fill` (`text`), `press` (`key`, optional `repeat` 1 to 100), `scroll`
+  (`x`/`y` wheel offsets) and `upload` (the files of `--file`, see Upload), or a batch `steps` array (1 to 50 steps, including `wait` with `ms`, total
   wait at most 10,000 ms inside the 15-second host deadline), each with optional `activate`;
   `page.capture` with optional `format` (`jpeg` or `png`), JPEG `quality` (1 to 100) and `clip`
   (`{x, y, width, height}` in CSS pixels). Both are in section `page`, group `control`. Locators are
-  those of `page.act`: one `ref` from `page.snapshot`, a unique CSS `selector`, or `role` with exact
-  `name`, with an optional `frameId` for the fallback locators.
+  those of `page.act`: one `ref` from `page.snapshot`, a unique CSS `selector`, `role` with exact
+  `name` or with a `query`, or a unique `query` alone, with an optional `frameId` for the fallback
+  locators.
 - **Grants:** each call checks the top origin of the tab like every page tool, and the origin of the
   element's frame. Moving the point across frames needs a grant for every frame between the
   element's frame and the top page (below). `page.capture` is sensitive: its image goes only into
@@ -83,6 +84,32 @@ idle session detaches. The popup shows the same state in its facts.
      checks the whole path (CDP, the browser's routing into frames, page zoom) after the fact,
      instead of trusting the computed coordinates.
   5. `click` sends `mousePressed` and `mouseReleased` for each count; `scroll` sends `mouseWheel`.
+- **Upload:** `page.input` action `upload` puts the files of `--file` into the page's file input
+  (a SharePoint upload, an Outlook Web attachment), which the agent cannot do through the native
+  file dialog. `page.input` is the only page tool with `acceptsFiles`; it refuses files for every
+  other action and for `steps`, and `upload` without files. The files travel as for every tool
+  that takes `--file` (CLI, native host chunks, `RelayRequest.files`), with the same limits
+  (20 files, 25 MB). Sequence:
+  1. `Page.enable` and `Page.setInterceptFileChooserDialog {enabled: true}` on the page target and
+     on every `iframe` child target, because a cross-origin frame opens its own file chooser.
+  2. A trusted `click` on the locator or point, with the pointer check of the pointer actions.
+     The control is a visible `<input type="file">` or the button, menu item or label whose click
+     opens one; the click carries the user activation that a file chooser needs.
+  3. `DebuggerSessions.nextEvent` waits up to 3 seconds for `Page.fileChooserOpened` from any
+     session of the tab. None: the call refuses ("opened no file chooser"); the click was made.
+     `mode: "selectSingle"` with several files refuses before the files are set.
+  4. `Page.createIsolatedWorld` in the event's `frameId`, `DOM.resolveNode` of its `backendNodeId`
+     in that world, and `Runtime.callFunctionOn` of `setInputFiles`, all on the session that sent
+     the event: the function builds `File` objects from base64 into a `DataTransfer`, assigns
+     `input.files`, fires `input` (bubbling, composed) and `change` (bubbling), and returns the
+     names the input holds, which the value carries as `files` (`status: "uploaded"`).
+  5. Interception is turned off again on every session, also after a refusal.
+
+  Decisions: `DOM.setFileInputFiles` takes local paths that the browser process reads, so it would
+  need a second transfer path for the files, and Chromium refuses it to an extension client without
+  "Allow access to file URLs". The isolated world keeps page scripts from replacing `DataTransfer`
+  or `File`. Clicking the control instead of finding a hidden input covers pages that create the
+  input only when the user clicks.
 - **Point instead of a locator:** `click` and `hover` take `at: {x, y}`, CSS pixels of the visible
   page, for editors that draw their content without accessible elements (a Word Online page body
   has no element a snapshot names). `frameOffset` moves the point down: the top page takes
@@ -158,7 +185,8 @@ idle session detaches. The popup shows the same state in its facts.
 |---|---|
 | Tools, argument validation, pointer and keyboard sequences | `extension/src/tools/page/trustedTools.ts` |
 | Key combinations and typing steps as CDP events | `extension/src/tools/page/trustedInput.ts` |
-| Debugger session per tab, refusals | `extension/src/tools/page/debuggerSessions.ts` |
+| Debugger session per tab, refusals, event waits (`nextEvent`) | `extension/src/tools/page/debuggerSessions.ts` |
+| File upload (`performUpload`, `setInputFiles`) | `extension/src/tools/page/trustedTools.ts` |
 | Element point, hit test, focus and pointer check (`locate`, `verify`) | `extension/src/tools/page/pageDocument.ts` |
 | Frame offsets across origins | `extension/src/tools/page/frameOffsetPage.ts` |
 | Shared tab, ref and frame resolution | `tabFor`, `frameTarget` in `extension/src/tools/page/pageTools.ts` |
@@ -183,5 +211,10 @@ idle session detaches. The popup shows the same state in its facts.
 - **A point click presses whatever element is at the point.** The value names that element; the
   agent reads it before the next step. The pointer check still refuses when the pointer lands on
   another element than the one at the point.
+- **Uploaded files have no MIME type** (`File.type` is empty), as with the Gmail attachments; the
+  page sees the name and the content. A page that accepts files only by `type` refuses them.
+- **Interception covers the targets known at the click.** A frame that attaches during the call,
+  or a file chooser opened more than 3 seconds after the click, shows the native dialog to the
+  user, who closes it; the call has refused by then.
 - **The frame route matches a frame by URL.** Two cross-origin frames with the same URL in one tab,
   or a same-site frame nested inside a cross-origin frame, fall back to the page route.

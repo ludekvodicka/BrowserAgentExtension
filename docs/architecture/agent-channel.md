@@ -34,7 +34,20 @@ Reasons:
   failures and oversized results remain logged. The dispatcher knows only that property, never tool
   identities. A refused request sets the `!` badge until the popup or the settings page opens.
 - **Versions:** the hello and every request carry `protocolVersion: 4`; older peers and any other
-  mismatch are refused before a tool runs. The CLI accepts tool arguments as a JSON object in `--args`.
+  mismatch are refused before a tool runs. The CLI accepts tool arguments as a JSON object in `--args`,
+  from a UTF-8 file in `--args-file` or from stdin with `--args -`, so text with line breaks and
+  diacritics never passes through shell quoting. A leading byte order mark is ignored.
+- **CLI output:** stdout is always one JSON line. On exit 2 (usage) and 3 (refusal) the CLI also
+  writes one `<code>: <message>` line to stderr, because agents' scripts often discard stdout or read
+  only the `--out` file, which a refusal never writes.
+- **CLI helpers:** `tabs` calls `page.tabs` in every connected profile and returns one entry per
+  profile; it skips a profile whose Agent access or `page.tabs` switch is off instead of calling it,
+  so a sweep sets no `!` badge. `wait-access` replaces agents' own polling loops: it asks every 5
+  seconds up to a bounded `--timeout`, because each call is an entry in the 200-entry request log.
+  For a site it polls `page.accessStatus`, never `page.requestAccess`, which opens the approval page
+  again on every pending call; for debug access it calls `debug.requestAccess`, which creates a request
+  only when none is open. It ends with `access_not_granted` (CLI only) on a final status other than
+  approved, and `wait_timeout` while still pending.
 - **Files:** `--file <path>` (up to 20, at most 25 MB together, Gmail's attachment limit) puts each
   file's name and base64 content into the pipe request, which may then reach 36 MiB. The browser
   takes at most 1 MiB per message from the host, so the host sends each file as ordered `fileChunk`
@@ -81,15 +94,15 @@ Reasons:
   `document_start` (`pageScripts`). `PageScripts` registers them while the tool is enabled and its host
   permission granted, and unregisters them otherwise; it re-syncs on startup, permission changes and
   tool switches. The build bundles each `*Hook.ts` under `tools/` into `hooks/<name>.js`.
-- **Outlook mail:** `appdata.outlook.mail` reads Outlook on the web at `outlook.cloud.microsoft`.
+- **Outlook:** the `appdata.outlook.*` tools use Outlook on the web at `outlook.cloud.microsoft`.
   Outlook keeps its tokens in an encrypted MSAL cache and exposes no token client, so its page script
   (`outlookHook.ts`) remembers the latest `Authorization` the page itself sends whose audience is
-  `https://outlook.office.com`. The tool builds one of three read paths of the Outlook REST API v2.0
-  (`folders.list`, `messages.list`, `messages.get`), then a main-world function makes one same-origin
-  GET with that authorization and plain-text bodies. The value is `{ status, body }`; the token never
-  leaves the tab. A tab opened before the hook gets it injected and refuses with `tab_not_ready` until
-  Outlook sends its next request; a `401` refuses the same way. The token Outlook holds can also send
-  and delete mail, so the read-only limit lives in the path builder and the page function's path check.
+  `https://outlook.office.com`. A main-world function makes same-origin Outlook REST API v2.0 requests
+  with that authorization; the token never leaves the tab. A tab opened before the hook gets it
+  injected; a tab without a fresh session, or a `401`, refuses with `tab_not_ready` once every Outlook
+  tab was tried. The token Outlook holds can also send and delete mail, so the tools build only read
+  and draft paths and the page function refuses every other method and path. Tab order, the open
+  message, drafts, replies and attachments: [outlook-tools.md](./outlook-tools.md).
 - **Gmail conversation:** `appdata.gmail.thread` reads the conversation open in a `mail.google.com`
   tab. A main-world function reads the signed-in address and the request key `ik` from Gmail's
   `GLOBALS` (indexes 10 and 9), the user index from `/mail/u/<n>/` and the thread ID from the visible
@@ -214,7 +227,7 @@ Reasons:
 | Tool registry (the only place that imports concrete tools) | `extension/src/tools/toolRegistry.ts` |
 | Slack API validation and isolated request | `extension/src/tools/appdata/slack/slackApi.ts`, `extension/src/tools/appdata/slack/slackApiPage.ts` |
 | Page script registration | `extension/src/pageScripts.ts` |
-| Outlook mail paths, hook and page request | `extension/src/tools/appdata/outlook/outlookMail.ts`, `outlookHook.ts`, `outlookMailPage.ts` |
+| Outlook tools, hook and page request | `extension/src/tools/appdata/outlook/` ([outlook-tools.md](./outlook-tools.md)) |
 | Gmail tab selection, tab reading and print-view parsing | `extension/src/tools/appdata/gmail/gmailTabs.ts`, `gmailThread.ts`, `gmailTabPage.ts`, `gmailThreadPage.ts` |
 | Gmail search in a named tab | `extension/src/tools/appdata/gmail/gmailSearch.ts`, `gmailSearchPage.ts` |
 | Gmail attachment downloads | `extension/src/tools/appdata/gmail/gmailAttachments.ts` |
@@ -276,7 +289,7 @@ IDs in one update. The
 dispatcher still checks each tool ID, so stored state and older profiles stay valid; a profile with
 only some page tools on shows the switch as indeterminate until it is toggled. A group switch has no
 site prompt, so `setGroupEnabled` refuses tools with host permissions.
-The wire protocol and Rust host are unchanged. Request polling returns immediately within the
+The message shapes are unchanged; page control adds only refusal codes (Refusals below). Request polling returns immediately within the
 existing 15-second deadline; `page.waitFor` polls inside the extension up to 12,000 ms (250 ms steps).
 Screenshots use the existing sensitive-tool output path: JSON or decoded binary image (for
 `.jpg`/`.jpeg`/`.png` paths) in the CLI's `--out` file, never an image value on stdout. On `call`,
@@ -289,15 +302,41 @@ own origin before reading or acting. Snapshot refs include a generation, frame I
 background state keeps the last 4 snapshot generations per tab on the same URL (bound to Chrome
 document IDs), and the isolated-world map keeps those 4 generations bound to actual elements. A
 changed URL, replacement document, detached element or evicted generation refuses an old ref.
-Closed tabs release background snapshot state. CSS and role/name locators must match exactly one
-visible element. Snapshot limits (up to 1,000) apply across frames with optional `frameId`, `role`,
-`query`, `selector` filters, ARIA states (`expanded`, `pressed`, `selected`), `placeholder` and
-optional `rect`; read output has a separate character cap.
+Closed tabs release background snapshot state. A fallback locator is a CSS `selector`, a `role` with
+an exact `name`, a `role` with a `query`, or a `query` alone, always as top-level arguments:
+`locatorFrom` (shared by `page.act`, `page.read` and `page.input`) refuses a nested `locator`
+object by name. A `query` is a case-insensitive part of the accessible name, value or placeholder of
+an element with a role; because a container's name holds the text of everything inside it, a query
+keeps only the innermost matches (a tree item, not its tree). Every fallback locator must match
+exactly one visible element, except in `page.read`: `nth` (counted from 0) picks one match and
+`all:true` returns every match as `items` with their `count`, the character `limit` covering all
+items together. `includeHidden:true` (read only) also matches and reads elements that are not drawn,
+such as a closed accordion panel. Snapshot limits (up to 1,000) apply across frames with optional
+`frameId`, `role`, `query`, `selector` filters, ARIA states (`expanded`, `pressed`, `selected`),
+`placeholder` and optional `rect`; read output has a separate character cap.
+
+`page.read` returns what the page shows now: an `input`, `textarea` or `select` gives its current
+`value` (selected option texts for a select, `[redacted]` for a password) in text format, and the
+html format writes the current value, checked state and selected options into the markup of the
+clone, because the DOM attributes and child text keep the page's original value after an edit. A
+read of the top frame without a locator whose content is empty while the page draws child frames
+returns a `hint` to take a snapshot and read the frame by `frameId`.
+
+Argument errors of page tools name the key: `unknownArgument` reports the first argument the tool
+does not take with its usage line, and type errors name their field (`frameId must be ...`).
 
 Snapshot scripts traverse open shadow roots and browser-accessible frames. Cross-origin frames
 must have both an explicit page grant and Chrome host permission. Inherited-origin blank and
 srcdoc documents use their actual document origin; opaque origins and closed roots are excluded.
-Frames expose their own origins in snapshot metadata. Ref actions
+Frames expose their own origins in snapshot metadata. A snapshot also returns `blockedFrames`,
+`[{origin, frameId?}]`, for frames it could not include because their origin is not approved: a
+frame the browser injected but whose document refused (`permission_missing` with its `origin`, so
+`frameId` is known), and every visible child `iframe`/`frame` of an included document whose `src`,
+or the `action` of the form that targets the frame by name (how a host page posts to an embedded
+editor such as Word Online), has an origin outside the approved list. The browser never injects a
+frame without host permission, and the extension holds no Chrome web navigation permission to list such
+frames, so those come from the parent's markup and carry no `frameId`; a frame that a script
+navigated after load is not seen. Ref actions
 target the returned document ID so a frame navigation cannot redirect an old ref to another document.
 The snapshot approximates accessible roles and names from DOM and ARIA; it is not Chromium's full
 accessibility tree. Very large DOM scans are bounded across shadow roots; an incomplete scan
@@ -319,7 +358,17 @@ with `active:false` and the page as `openerTabId`. It is part of `page.act` and 
 user cannot press yet is a valid answer to "where is it".
 
 Site requests live in per-profile local storage as one record per exact origin with caller,
-request ID, timestamps and status. A single background writer serializes updates. Requests expire
+request ID, timestamps and status. `page.requestAccess` and `page.accessStatus` take `urls` (up to
+10) instead of one `url` or `tabId` and answer `{sites}`; `SiteAccess.requestMany` writes the whole
+batch in one change, so the 100-site cap covers it at once, and its new or still pending requests
+share a `group` ID. The popup shows a group as one row whose **Approve all N** requests every host
+pattern in one `chrome.permissions.request` call, with a **Deny** beside each origin, because the
+origins an agent asks for can come from `blockedFrames`, which the page's markup decides. The
+`approve-start` message only marks the sites of the click (`SiteAccess.markApproval`); they turn
+approved in `approve-finish` or on `chrome.permissions.onAdded`, never while the prompt is open.
+Otherwise a site whose host Chrome already holds (a tool host, a removed site, another port) would
+be approved at once and stay approved after the user declines the prompt for the others. A declined
+prompt denies every site of that click. A single background writer serializes updates. Requests expire
 after ten minutes; repeated requests preserve their ID and deadline. Denied/expired requests need
 an explicit retry. The badge is `?` while a request is pending. Approval UI first invokes
 `chrome.permissions.request` synchronously inside the user's click, then records approval intent.
@@ -460,7 +509,12 @@ or disconnected profile is not an empty meeting list; retain that distinction in
 | `tool_denied` | Tool's switch is off |
 | `permission_missing` | Required optional host permission is missing |
 | `not_signed_in` | Tool needs a signed-in site session |
-| `tab_missing`, `tab_not_ready` | Required page is missing or not ready; meeting tools instead succeed with an empty array when no meeting URL matches |
+| `tab_missing`, `tab_not_ready` | Required page is missing or not ready (loading, discarded, not active, not rendering, or changed during the operation); meeting tools instead succeed with an empty array when no meeting URL matches |
+| `locator_not_found`, `locator_ambiguous` | A page locator or point matches no visible element (also when `nth` is past the last match), or several (also when the DOM scan was truncated) |
+| `stale_ref` | A page ref belongs to an older snapshot, another URL or document, or a detached element |
+| `element_not_actionable` | The target is hidden, disabled, covered, off-screen, not focusable or not editable, or the trusted pointer reached another element; nothing was pressed |
+| `tab_busy` | Another page operation is running in the same tab |
+| `wait_timeout` | `page.waitFor` did not see its condition within `timeoutMs` |
 | `tool_args_invalid` | Invalid arguments/files or request limits exceeded |
 | `result_too_large` | Result exceeds the response limits |
 | `protocol_mismatch` | Host, extension or client protocol version differs |
@@ -471,6 +525,9 @@ or disconnected profile is not an empty meeting list; retain that distinction in
 | `output_required` | CLI requires a file for sensitive output |
 
 The CLI additionally emits usage with exit code 2 for invalid command syntax; other refusals exit 3.
+The six page codes above were added under protocol version 4, because Meeting Recorder accepts only
+version 4 and none of its calls can receive them. The host validates codes, so a host or CLI build
+older than the extension reads them as an invalid response: update all three together.
 Native hello refusals protocol_mismatch and pipe_busy belong to the browser-host handshake, not
 the client response envelope. A client must not enable tools or grant host access on the user's behalf.
 

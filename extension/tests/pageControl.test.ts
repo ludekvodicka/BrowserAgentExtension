@@ -6,6 +6,8 @@ import { RequestLog } from "../src/requestLog.ts";
 import { pageDocument } from "../src/tools/page/pageDocument.ts";
 import type { PageCommand, PageDocumentResult } from "../src/tools/page/pageDocument.ts";
 import { pageTools } from "../src/tools/page/pageTools.ts";
+import { trustedPageTools } from "../src/tools/page/trustedTools.ts";
+import { pageDownload } from "../src/tools/page/pageDownload.ts";
 import { hostPattern, openApproval, SiteAccess, webOrigin } from "../src/tools/page/siteAccess.ts";
 import { mountSiteAccess } from "../src/siteAccessPanel.ts";
 import { debuggerText, pageStatus } from "../src/tools/page/pageStatus.ts";
@@ -263,10 +265,10 @@ it("retains the last four snapshot generations on the same page and refuses evic
   expect(p.execute(command({ operation: "act", generation: "g1", locator: { ref: "e1" }, action: "click" }))).toMatchObject({ ok: true });
   for (const gen of ["g3", "g4", "g5"])
     p.execute(command({ generation: gen }));
-  expect(p.execute(command({ operation: "act", generation: "g1", locator: { ref: "e1" }, action: "click" }))).toMatchObject({ code: "tab_not_ready", message: expect.stringContaining("Stale") as unknown });
-  expect(p.execute(command({ operation: "act", locator: { role: "button", name: "Comment" }, action: "click" }))).toMatchObject({ code: "tab_not_ready", message: expect.stringContaining("2") as unknown });
+  expect(p.execute(command({ operation: "act", generation: "g1", locator: { ref: "e1" }, action: "click" }))).toMatchObject({ code: "stale_ref", message: expect.stringContaining("Stale") as unknown });
+  expect(p.execute(command({ operation: "act", locator: { role: "button", name: "Comment" }, action: "click" }))).toMatchObject({ code: "locator_ambiguous", message: expect.stringContaining("2") as unknown });
   p.document.querySelector("button")!.remove();
-  expect(p.execute(command({ operation: "act", generation: "g5", locator: { ref: "e1" }, action: "click" }))).toMatchObject({ code: "tab_not_ready" });
+  expect(p.execute(command({ operation: "act", generation: "g5", locator: { ref: "e1" }, action: "click" }))).toMatchObject({ code: "stale_ref" });
   expect(p.execute(command({ origins: ["https://different.example"] }))).toMatchObject({ code: "permission_missing" });
 });
 
@@ -384,7 +386,7 @@ it("flags incomplete DOM scans and refuses locators whose uniqueness cannot be p
   const p = page("<button>Action</button>" + "<i></i>".repeat(10_001) + "<button>Action</button>");
   expect(p.execute(command())).toMatchObject({ ok: true, truncated: true });
   expect(p.execute(command({ operation: "act", action: "click", locator: { role: "button", name: "Action" } })))
-    .toMatchObject({ code: "tab_not_ready" });
+    .toMatchObject({ code: "locator_ambiguous" });
 });
 
 it("uses inherited document origins for blank editor frames while refusing opaque origins", () =>
@@ -456,7 +458,7 @@ it("dispatches the real registry tools through site gates and frame-bound refs, 
   expect(await call("page.act", { tabId: 7, ref: value.elements[0].ref, action: "click" })).toMatchObject({ ok: true });
   for (let i = 0; i < 4; i++)
     await call("page.snapshot", { tabId: 7 });
-  expect(await call("page.act", { tabId: 7, ref: value.elements[0].ref, action: "click" })).toMatchObject({ code: "tab_not_ready" });
+  expect(await call("page.act", { tabId: 7, ref: value.elements[0].ref, action: "click" })).toMatchObject({ code: "stale_ref" });
   data.agentAccess = false;
   expect(await call("page.read", { tabId: 7 })).toMatchObject({ code: "access_off" });
   expect(JSON.stringify(await log.read())).not.toContain("Private draft");
@@ -479,7 +481,10 @@ it("waits for visible and hidden text or elements across frames with page.waitFo
   expect(await waitFor.run({ tabId: 7, text: "Result 1 of 1", timeoutMs: 2000 })).toMatchObject({ ok: true, value: { status: "matched", state: "visible", frameId: 0 } });
   expect(polls).toBe(2);
   expect(await waitFor.run({ tabId: 7, text: "Loading", state: "hidden", timeoutMs: 1000 })).toMatchObject({ ok: true, value: { status: "matched", state: "hidden" } });
-  expect(await waitFor.run({ tabId: 7, text: "Never appears", timeoutMs: 120 })).toMatchObject({ ok: false, code: "tab_not_ready", message: expect.stringContaining("Timed out") as unknown });
+  expect(await waitFor.run({ tabId: 7, text: "Never appears", timeoutMs: 120 })).toMatchObject({ ok: false, code: "wait_timeout", message: expect.stringContaining("Timed out") as unknown });
+  const running = waitFor.run({ tabId: 7, text: "Never appears", timeoutMs: 300 });
+  expect(await waitFor.run({ tabId: 7, text: "Result 1 of 1" })).toMatchObject({ ok: false, code: "tab_busy" });
+  expect(await running).toMatchObject({ code: "wait_timeout" });
   expect(await waitFor.run({ tabId: 7 })).toMatchObject({ code: "tool_args_invalid" });
   expect(await waitFor.run({ tabId: 7, text: "x", timeoutMs: 20_000 })).toMatchObject({ code: "tool_args_invalid" });
 });
@@ -505,4 +510,183 @@ it("click with newTab opens the link in a background tab beside the page, like C
   expect(sessionSet).toHaveBeenCalledWith({ "agentTab:8": true });
   expect(await tool.run({ tabId: 7, selector: "button", action: "hover", newTab: true }, [], { caller: "tester" })).toMatchObject({ code: "tool_args_invalid" });
   expect(await tool.run({ tabId: 7, selector: "button", action: "click", newTab: "yes" }, [], { caller: "tester" })).toMatchObject({ code: "tool_args_invalid" });
+});
+
+it("reads the current value of input, textarea and select fields as text and html, never a password", () =>
+{
+  const p = page("<main><label>Title <input aria-label=\"Title\" value=\"old title\"></label><textarea aria-label=\"Body\">old body</textarea>"
+    + "<select aria-label=\"Kind\"><option value=\"a\">Bug</option><option value=\"b\">Idea</option></select>"
+    + "<input type=\"checkbox\" aria-label=\"Notify\"><input type=\"password\" aria-label=\"Secret\" value=\"fixture\"></main>");
+  p.document.querySelector("input")!.value = "new title";
+  p.document.querySelector("textarea")!.value = "line one\nline two";
+  p.document.querySelector("select")!.value = "b";
+  p.document.querySelector<HTMLInputElement>("input[type=checkbox]")!.checked = true;
+  p.document.querySelector<HTMLInputElement>("input[type=password]")!.value = "typed-secret";
+  const text = p.execute(command({ operation: "read" }));
+  expect(text).toMatchObject({ ok: true, content: "Title new title line one line two Idea [redacted]" });
+  expect(p.execute(command({ operation: "read", locator: { selector: "textarea" } }))).toMatchObject({ ok: true, content: "line one\nline two" });
+  const html = p.execute(command({ operation: "read", format: "html", limit: 10_000 }));
+  if (!html.ok)
+    throw new Error("Missing html");
+  expect(html.content).toContain("value=\"new title\"");
+  expect(html.content).toContain(">line one\nline two</textarea>");
+  expect(html.content).toMatch(/<option value="b" selected="">Idea/);
+  expect(html.content).toMatch(/type="checkbox" aria-label="Notify" checked=""/);
+  expect(html.content).not.toMatch(/fixture|typed-secret/);
+});
+
+it("locates by a unique query, keeps the innermost match, and narrows a role by query", () =>
+{
+  const p = page("<div role=\"tree\" aria-label=\"\"><div role=\"treeitem\">Inboxselected</div><div role=\"treeitem\">Drafts[12]items</div></div>"
+    + "<input aria-label=\"Search\" placeholder=\"Find mail\"><button>Draft reply</button>");
+  const clicked = vi.fn();
+  p.document.querySelectorAll("[role=treeitem]")[1].addEventListener("click", clicked);
+  expect(p.execute(command({ operation: "act", action: "click", locator: { query: "drafts[12" } }))).toMatchObject({ ok: true });
+  expect(clicked).toHaveBeenCalledOnce();
+  expect(p.execute(command({ operation: "read", locator: { query: "inbox" } }))).toMatchObject({ ok: true, content: "Inboxselected" });
+  expect(p.execute(command({ operation: "act", action: "fill", text: "invoice", locator: { query: "find mail" } }))).toMatchObject({ ok: true });
+  expect(p.document.querySelector("input")!.value).toBe("invoice");
+  expect(p.execute(command({ operation: "act", action: "click", locator: { query: "draft" } })))
+    .toMatchObject({ code: "locator_ambiguous", message: expect.stringContaining("Locator matches 2 visible elements") as unknown });
+  expect(p.execute(command({ operation: "read", locator: { role: "button", query: "draft" } }))).toMatchObject({ ok: true, content: "Draft reply" });
+  expect(p.execute(command({ operation: "read", locator: { query: "draft" } })))
+    .toMatchObject({ code: "locator_ambiguous", message: expect.stringContaining("add nth or all:true") as unknown });
+});
+
+it("reads all matches or the nth match within the limit, and includes hidden elements only on request", () =>
+{
+  const p = page("<table><tr class=\"row\"><td>First</td></tr><tr class=\"row\"><td>Second</td></tr><tr class=\"row\"><td>Third</td></tr></table>"
+    + "<details><summary>More</summary><div class=\"answer\" style=\"display:none\">Hidden answer</div></details>");
+  expect(p.execute(command({ operation: "read", all: true, locator: { selector: "tr.row" } }))).toEqual({ ok: true, items: ["First", "Second", "Third"], count: 3, truncated: false });
+  expect(p.execute(command({ operation: "read", all: true, limit: 8, locator: { selector: "tr.row" } }))).toEqual({ ok: true, items: ["First", "Sec"], count: 3, truncated: true });
+  expect(p.execute(command({ operation: "read", nth: 1, locator: { selector: "tr.row" } }))).toMatchObject({ ok: true, content: "Second" });
+  expect(p.execute(command({ operation: "read", nth: 3, locator: { selector: "tr.row" } })))
+    .toMatchObject({ code: "locator_not_found", message: expect.stringContaining("nth 3 is out of range") as unknown });
+  expect(p.execute(command({ operation: "read", locator: { selector: ".answer" } }))).toMatchObject({ code: "locator_not_found" });
+  expect(p.execute(command({ operation: "read", includeHidden: true, locator: { selector: ".answer" } }))).toMatchObject({ ok: true, content: "Hidden answer" });
+  expect(p.execute(command({ operation: "read", locator: { selector: "details" } }))).toMatchObject({ ok: true, content: "More" });
+  expect(p.execute(command({ operation: "read", includeHidden: true, locator: { selector: "details" } }))).toMatchObject({ ok: true, content: "More Hidden answer" });
+});
+
+it("gives a hint when the top frame is empty and lists frames of unapproved origins in the snapshot", () =>
+{
+  const p = page("<div id=\"app\"></div><iframe src=\"https://editor.example/frame\"></iframe><iframe name=\"WebApplicationFrame\"></iframe>"
+    + "<form target=\"WebApplicationFrame\" action=\"https://word.office.example/we/editor\" method=\"post\"></form>"
+    + "<iframe src=\"/same-origin\"></iframe><iframe src=\"https://hidden.example/\" hidden></iframe>");
+  const read = p.execute(command({ operation: "read" }));
+  expect(read).toMatchObject({ ok: true, content: "", hint: expect.stringContaining("3 frames") as unknown });
+  expect(p.execute(command({ operation: "read", format: "html", limit: 10_000 }))).toMatchObject({ ok: true, hint: expect.stringContaining("3 frames") as unknown });
+  expect(p.execute(command())).toMatchObject({ ok: true, blockedFrames: ["https://editor.example", "https://word.office.example"] });
+  expect(p.execute(command({ origins: ["https://support.example", "https://editor.example", "https://word.office.example"] }))).not.toHaveProperty("blockedFrames");
+  const refused = page("<p>Frame</p>", "https://editor.example/frame").execute(command());
+  expect(refused).toMatchObject({ ok: false, code: "permission_missing", origin: "https://editor.example" });
+});
+
+it("page.snapshot returns blockedFrames with the frameId the browser reports, and page.read drops the internal origin of a refusal", async () =>
+{
+  const top = page("<button>Top</button><iframe src=\"https://editor.example/frame\"></iframe><iframe src=\"https://other.example/x\"></iframe>");
+  const editor = page("<p>Editor</p>", "https://editor.example/frame");
+  permitted.add(hostPattern("https://support.example"));
+  await new SiteAccess().beginApproval("https://support.example", null);
+  vi.mocked(chrome.scripting.executeScript).mockImplementation(((injection: { args: [PageCommand]; target: { allFrames?: boolean } }) =>
+    Promise.resolve((injection.target.allFrames ? [0, 3] : [0]).map(frameId =>
+      ({ frameId, documentId: `doc${frameId}`, result: (frameId === 0 ? top : editor).execute(...injection.args) })))) as unknown as typeof chrome.scripting.executeScript);
+  const snapshot = pageTools.find(tool => tool.id === "page.snapshot")!;
+  expect(await snapshot.run({ tabId: 7 })).toMatchObject({ ok: true, value: { frames: [{ frameId: 0, origin: "https://support.example" }],
+    blockedFrames: [{ origin: "https://editor.example", frameId: 3 }, { origin: "https://other.example" }] } });
+  vi.mocked(chrome.scripting.executeScript).mockImplementation(((injection: { args: [PageCommand] }) =>
+    Promise.resolve([{ frameId: 0, documentId: "doc0", result: editor.execute(...injection.args) }])) as unknown as typeof chrome.scripting.executeScript);
+  expect(await pageTools.find(tool => tool.id === "page.read")!.run({ tabId: 7 })).toEqual({ ok: false, code: "permission_missing", message: expect.any(String) as unknown });
+});
+
+it("argument errors of page tools name the wrong key and the locator rules", async () =>
+{
+  const tool = (id: string) => [...pageTools, ...trustedPageTools, pageDownload].find(item => item.id === id)!;
+  const refusal = (message: string) => ({ ok: false, code: "tool_args_invalid", message: expect.stringContaining(message) as unknown });
+  expect(await tool("page.read").run({ tabId: 7, locator: { selector: "main" } })).toMatchObject(refusal("Unknown argument \"locator\": put ref, selector"));
+  expect(await tool("page.snapshot").run({ tabId: 7, filter: "x" })).toMatchObject(refusal("Unknown argument \"filter\""));
+  expect(await tool("page.act").run({ tabId: 7, action: "click", selector: "a", nth: 1 })).toMatchObject(refusal("Unknown argument \"nth\""));
+  expect(await tool("page.waitFor").run({ tabId: 7, text: "x", timeout: 1 })).toMatchObject(refusal("Unknown argument \"timeout\""));
+  expect(await tool("page.tabs").run({ tabId: 7 })).toMatchObject(refusal("Unknown argument \"tabId\""));
+  expect(await tool("page.screenshot").run({ tabId: 7, format: "png" })).toMatchObject(refusal("Unknown argument \"format\""));
+  expect(await tool("page.capture").run({ tabId: 7, scale: 2 })).toMatchObject(refusal("Unknown argument \"scale\""));
+  expect(await tool("page.download").run({ tabId: 7, url: "https://support.example/a", out: "x" })).toMatchObject(refusal("Unknown argument \"out\""));
+  expect(await tool("page.requestAccess").run({ origin: "https://support.example" })).toMatchObject(refusal("Unknown argument \"origin\""));
+  expect(await tool("page.input").run({ tabId: 7, action: "click", selector: "a", text: "x" })).toMatchObject(refusal("Unknown argument \"text\""));
+  expect(await tool("page.read").run({ tabId: 7, frameId: "1" })).toMatchObject(refusal("frameId must be a frame number"));
+  expect(await tool("page.read").run({ tabId: 7, selector: "a", ref: "x" })).toMatchObject(refusal("not ref and selector"));
+  expect(await tool("page.read").run({ tabId: 7, name: "Send" })).toMatchObject(refusal("name requires role"));
+  expect(await tool("page.read").run({ tabId: 7, role: "button" })).toMatchObject(refusal("role takes either name"));
+  expect(await tool("page.read").run({ tabId: 7, query: "" })).toMatchObject(refusal("query must be a non-empty string"));
+  expect(await tool("page.read").run({ tabId: 7, all: true })).toMatchObject(refusal("all and nth take a selector"));
+  expect(await tool("page.read").run({ tabId: 7, selector: "a", all: true, nth: 0 })).toMatchObject(refusal("only one of them"));
+  expect(await tool("page.read").run({ tabId: 7, selector: "a", nth: -1 })).toMatchObject(refusal("nth must be an integer"));
+  expect(await tool("page.read").run({ tabId: 7, includeHidden: "yes" })).toMatchObject(refusal("includeHidden must be a boolean"));
+  // A valid query locator passes argument checks and reaches the site gate.
+  expect(await tool("page.input").run({ tabId: 7, action: "click", query: "Send" })).toMatchObject({ code: "permission_missing" });
+  expect(await tool("page.act").run({ tabId: 7, action: "click", role: "button", query: "Send" })).toMatchObject({ code: "permission_missing" });
+});
+
+it("requestAccess with urls makes one group the user approves with one click and one browser prompt", async () =>
+{
+  const request = pageTools.find(tool => tool.id === "page.requestAccess")!;
+  const status = pageTools.find(tool => tool.id === "page.accessStatus")!;
+  const urls = ["https://support.example/doc", "https://editor.example/frame?x=1", "https://support.example/other"];
+  const requested = await request.run({ urls }, [], { caller: "agent" });
+  expect(requested).toMatchObject({ ok: true, value: { sites: [{ origin: "https://support.example", status: "pending_approval" }, { origin: "https://editor.example", status: "pending_approval" }] } });
+  const stored = await new SiteAccess().read();
+  expect(stored).toHaveLength(2);
+  expect(stored[0].group).toBeDefined();
+  expect(stored[1].group).toBe(stored[0].group);
+  expect(await request.run({ urls: ["https://a.example", "ftp://b.example"] })).toMatchObject({ code: "tool_args_invalid", message: expect.stringContaining("urls[1]") as unknown });
+  expect(await request.run({ urls: Array.from({ length: 11 }, (_, index) => `https://s${index}.example`) })).toMatchObject({ code: "tool_args_invalid" });
+  expect(await request.run({ urls, url: urls[0] })).toMatchObject({ code: "tool_args_invalid" });
+  const { document, dom } = page("<div id=\"panel\"></div><p id=\"message\"></p>");
+  const runtime = { sendMessage: vi.fn(siteAccessMessage) } as unknown as Pick<typeof chrome.runtime, "sendMessage">;
+  await mountSiteAccess(document, document.getElementById("panel")!, runtime, chrome.permissions, "waiting");
+  const panel = document.getElementById("panel")!;
+  expect(panel.querySelectorAll(".waiting-row")).toHaveLength(1);
+  expect(panel.textContent).toContain("Site access · 2 sites");
+  expect(panel.textContent).toContain("Asked by agent");
+  expect([...panel.querySelectorAll("button")].map(button => button.textContent)).toEqual(["Deny", "Deny", "Deny", "Approve all 2"]);
+  [...panel.querySelectorAll("button")].find(button => button.textContent === "Approve all 2")!.click();
+  expect(chrome.permissions.request).toHaveBeenCalledOnce();
+  expect(chrome.permissions.request).toHaveBeenCalledWith({ origins: ["https://support.example/*", "https://editor.example/*"] });
+  await vi.waitFor(async () => expect((await new SiteAccess().read()).map(site => site.status)).toEqual(["approved", "approved"]));
+  expect(await status.run({ urls })).toMatchObject({ ok: true, value: { sites: [{ status: "approved" }, { status: "approved" }] } });
+  dom.window.dispatchEvent(new dom.window.Event("pagehide"));
+});
+
+it("settings table names the other sites of a group, and a declined prompt denies every site of the click, also one whose host Chrome holds", async () =>
+{
+  await pageTools.find(tool => tool.id === "page.requestAccess")!.run({ urls: ["https://support.example", "https://editor.example"] }, [], { caller: "agent" });
+  // A tool host or a removed site leaves Chrome's host permission behind without a Page control grant.
+  permitted.add(hostPattern("https://editor.example"));
+  vi.mocked(chrome.permissions.request).mockImplementationOnce(() => Promise.resolve(false));
+  const { document, dom } = page("<div id=\"panel\"></div><p id=\"message\"></p>");
+  const runtime = { sendMessage: vi.fn(siteAccessMessage) } as unknown as Pick<typeof chrome.runtime, "sendMessage">;
+  await mountSiteAccess(document, document.getElementById("panel")!, runtime, chrome.permissions);
+  expect([...document.querySelectorAll("tbody tr:first-child button")].map(button => button.textContent)).toEqual(["Deny", "Approve", "Approve all 2"]);
+  expect(document.querySelector("tbody tr:first-child td")!.textContent).toBe("https://support.exampleAsked together with https://editor.example");
+  [...document.querySelectorAll<HTMLButtonElement>("tbody tr:first-child button")].find(button => button.textContent === "Approve all 2")!.click();
+  await vi.waitFor(async () => expect((await new SiteAccess().read()).map(site => site.status)).toEqual(["denied", "denied"]));
+  expect(document.getElementById("message")!.textContent).toContain("declined");
+  dom.window.dispatchEvent(new dom.window.Event("pagehide"));
+});
+
+it("a group row of the popup lets the user deny one site and approve the rest with one prompt", async () =>
+{
+  await pageTools.find(tool => tool.id === "page.requestAccess")!.run({ urls: ["https://support.example", "https://editor.example", "https://ads.example"] }, [], { caller: "agent" });
+  const { document, dom } = page("<div id=\"panel\"></div><p id=\"message\"></p>");
+  const runtime = { sendMessage: vi.fn(siteAccessMessage) } as unknown as Pick<typeof chrome.runtime, "sendMessage">;
+  await mountSiteAccess(document, document.getElementById("panel")!, runtime, chrome.permissions, "waiting");
+  const panel = document.getElementById("panel")!;
+  const ads = [...panel.querySelectorAll(".waiting-row div")].find(line => line.textContent?.startsWith("https://ads.example"))!;
+  ads.querySelector("button")!.click();
+  await vi.waitFor(() => expect(panel.textContent).toContain("Approve all 2"));
+  expect(panel.textContent).not.toContain("https://ads.example");
+  [...panel.querySelectorAll("button")].find(button => button.textContent === "Approve all 2")!.click();
+  expect(chrome.permissions.request).toHaveBeenCalledWith({ origins: ["https://support.example/*", "https://editor.example/*"] });
+  await vi.waitFor(async () => expect((await new SiteAccess().read()).map(site => site.status)).toEqual(["approved", "approved", "denied"]));
+  dom.window.dispatchEvent(new dom.window.Event("pagehide"));
 });

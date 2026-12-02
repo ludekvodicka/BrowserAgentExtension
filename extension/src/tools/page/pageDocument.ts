@@ -1,4 +1,5 @@
-export type PageLocator = { ref?: string; selector?: string; role?: string; name?: string };
+// A query (unique part of the name, value or placeholder) may stand alone or narrow a role.
+export type PageLocator = { ref?: string; selector?: string; role?: string; name?: string; query?: string };
 export type PageAction = "click" | "fill" | "type" | "select" | "check" | "press" | "scroll" | "hover" | "highlight";
 // locate and verify serve page.input: locate finds the element's point and prepares it, verify checks where a trusted pointer landed.
 export type PagePrepare = "pointer" | "focus" | "select";
@@ -6,20 +7,26 @@ export type PageRect = { x: number; y: number; width: number; height: number };
 export type PageCommand = { operation: "snapshot" | "read" | "act" | "locate" | "verify" | "check"; origins: string[]; generation: string; limit: number;
   locator?: PageLocator; action?: PageAction; text?: string; values?: string[]; checked?: boolean; key?: string;
   x?: number; y?: number; format?: "text" | "html"; newTab?: boolean; label?: string; prepare?: PagePrepare; nonce?: string;
-  at?: { x: number; y: number }; filterRole?: string; query?: string; filterSelector?: string; includeRect?: boolean; waitText?: string };
+  at?: { x: number; y: number }; filterRole?: string; query?: string; filterSelector?: string; includeRect?: boolean; waitText?: string;
+  all?: boolean; nth?: number; includeHidden?: boolean };
 export type PageElement = { ref: string; role: string; name: string; value?: string; checked?: boolean; disabled?: boolean;
   expanded?: boolean; pressed?: boolean; selected?: boolean; placeholder?: string; rect?: PageRect };
 export type PageDocumentResult = { ok: true; elements?: PageElement[]; truncated?: boolean; content?: string; status?: string; origin?: string; url?: string;
-  point?: { x: number; y: number }; hidden?: boolean; target?: string; matched?: boolean; match?: string }
-  | { ok: false; code: "permission_missing" | "tab_not_ready" | "tool_args_invalid" | "tool_denied"; message: string };
+  point?: { x: number; y: number }; hidden?: boolean; target?: string; matched?: boolean; match?: string; items?: string[]; count?: number; hint?: string;
+  blockedFrames?: string[] }
+  // origin names the frame of a refused document, so a snapshot can list the frames it could not include.
+  | { ok: false; code: PageFailureCode; message: string; origin?: string };
+type PageFailureCode = "permission_missing" | "tool_args_invalid" | "tool_denied" | "locator_not_found" | "locator_ambiguous" | "stale_ref" | "element_not_actionable";
 
 // Serialized into the isolated world: every runtime helper stays inside this function.
 export function pageDocument(command: PageCommand): PageDocumentResult
 {
-  const fail = (code: "permission_missing" | "tab_not_ready" | "tool_args_invalid" | "tool_denied", message: string): PageDocumentResult => ({ ok: false, code, message });
+  const fail = (code: PageFailureCode, message: string): PageDocumentResult => ({ ok: false, code, message });
   const documentOrigin = window.origin;
-  if (documentOrigin === "null" || !command.origins.includes(documentOrigin))
+  if (documentOrigin === "null")
     return fail("permission_missing", "This frame's exact origin is not granted.");
+  if (!command.origins.includes(documentOrigin))
+    return { ...fail("permission_missing", "This frame's exact origin is not granted."), origin: documentOrigin };
   type Snapshot = { generation: string; url: string; root: Element; refs: Map<string, Element> };
   const context = globalThis as typeof globalThis & { __browserAgentSnapshots?: Map<string, Snapshot> };
   const normalize = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -119,7 +126,19 @@ export function pageDocument(command: PageCommand): PageDocumentResult
       return (element.textContent ?? "").slice(0, 1000);
     return undefined;
   }
-  function visibleText(root: Element): string
+  // The current text of a form field, which its child nodes and attributes do not follow after the user or a page edits it.
+  function fieldText(element: Element): string | undefined
+  {
+    if (element instanceof HTMLTextAreaElement)
+      return element.value;
+    if (element instanceof HTMLSelectElement)
+      return [...element.selectedOptions].map(option => normalize(option.text)).join(", ");
+    if (!(element instanceof HTMLInputElement) || ["hidden", "checkbox", "radio", "file", "image"].includes(element.type))
+      return undefined;
+    return element.type === "password" ? "[redacted]" : element.value;
+  }
+  // fields reads form fields by their current value; hidden also walks elements that are not drawn.
+  function visibleText(root: Element, options: { fields?: boolean; hidden?: boolean } = {}): string
   {
     const parts: string[] = [];
     function walk(node: Node): void
@@ -127,8 +146,14 @@ export function pageDocument(command: PageCommand): PageDocumentResult
       for (const child of node.childNodes)
         if (child.nodeType === Node.TEXT_NODE)
           parts.push(child.textContent ?? "");
-        else if (child instanceof Element && !child.matches("script,style,noscript,iframe") && visible(child))
+        else if (child instanceof Element && !child.matches("script,style,noscript,iframe") && (options.hidden || visible(child)))
         {
+          const field = options.fields ? fieldText(child) : undefined;
+          if (field !== undefined)
+          {
+            parts.push(` ${field} `);
+            continue;
+          }
           walk(child);
           if (child.shadowRoot)
             walk(child.shadowRoot);
@@ -154,6 +179,27 @@ export function pageDocument(command: PageCommand): PageDocumentResult
         return false;
     }
     return true;
+  }
+
+  // The origin a visible child frame loads, from its src or from the form that targets it by name (how a host page posts to an embedded editor).
+  function frameOrigin(element: Element): string | null
+  {
+    if (!(element instanceof HTMLIFrameElement || element instanceof HTMLFrameElement) || !visible(element))
+      return null;
+    const frameName = element.getAttribute("name");
+    const form = frameName ? [...document.forms].find(item => item.getAttribute("target") === frameName) : undefined;
+    const address = element.getAttribute("src") || form?.getAttribute("action");
+    if (!address)
+      return null;
+    try
+    {
+      const url = new URL(address, document.baseURI);
+      return url.protocol === "https:" || url.protocol === "http:" ? url.origin : null;
+    }
+    catch
+    {
+      return null;
+    }
   }
 
   function runCheck(): PageDocumentResult
@@ -232,6 +278,13 @@ export function pageDocument(command: PageCommand): PageDocumentResult
       }
       entries.push(entry);
     }
+    const blockedFrames = new Set<string>();
+    for (const element of scanned.elements)
+    {
+      const origin = frameOrigin(element);
+      if (origin && !command.origins.includes(origin))
+        blockedFrames.add(origin);
+    }
     const history = context.__browserAgentSnapshots ?? new Map<string, Snapshot>();
     const previous = [...history.values()].at(-1);
     if (previous && (previous.url !== location.href || previous.root !== document.documentElement))
@@ -240,7 +293,7 @@ export function pageDocument(command: PageCommand): PageDocumentResult
     while (history.size > 4)
       history.delete(history.keys().next().value!);
     context.__browserAgentSnapshots = history;
-    return { ok: true, elements: entries, truncated, origin: documentOrigin };
+    return { ok: true, elements: entries, truncated, origin: documentOrigin, ...(blockedFrames.size ? { blockedFrames: [...blockedFrames] } : {}) };
   }
 
   type Pointer = { nonce: string; target: Element; hit: Element | null; listener: (event: MouseEvent) => void };
@@ -271,14 +324,51 @@ export function pageDocument(command: PageCommand): PageDocumentResult
   {
     const pointer = pointerContext.__browserAgentPointer;
     if (!pointer || pointer.nonce !== command.nonce)
-      return fail("tab_not_ready", "The pointer check of this operation is missing. Retry the action.");
+      return fail("element_not_actionable", "The pointer check of this operation is missing. Retry the action.");
     if (pointer.hit && within(pointer.target, pointer.hit))
     {
       document.removeEventListener("mousemove", pointer.listener, true);
       return { ok: true, status: "hit" };
     }
-    return fail("tab_not_ready", pointer.hit ? `The pointer reached ${describe(pointer.hit)} instead of ${describe(pointer.target)}; nothing was pressed. Something covers the element, or the page moved.`
+    return fail("element_not_actionable", pointer.hit ? `The pointer reached ${describe(pointer.hit)} instead of ${describe(pointer.target)}; nothing was pressed. Something covers the element, or the page moved.`
       : `No trusted pointer event reached ${describe(pointer.target)}; nothing was pressed. Another frame or overlay may cover it.`);
+  }
+
+  // The elements a selector, role or query locator names. A query keeps only the innermost matches, because the
+  // accessible name of a container holds the text of every element inside it.
+  function locatorMatches(locator: PageLocator): Element[] | PageDocumentResult
+  {
+    const scanned = scan(document);
+    if (scanned.truncated)
+      return fail("locator_ambiguous", "The DOM scan was truncated; locator uniqueness cannot be established. Use a snapshot ref.");
+    const needle = locator.query?.toLowerCase();
+    const named = (element: Element) =>
+    {
+      const elementRole = role(element);
+      if (locator.role === undefined ? !elementRole : elementRole !== locator.role)
+        return false;
+      if (needle === undefined)
+        return name(element) === locator.name;
+      return [name(element), valueOf(element) ?? "", placeholderOf(element)].some(text => text.toLowerCase().includes(needle));
+    };
+    let matches: Element[];
+    try
+    {
+      matches = scanned.elements.filter(element => (command.includeHidden || visible(element)) && (locator.selector ? element.matches(locator.selector) : named(element)));
+    }
+    catch
+    {
+      return fail("tool_args_invalid", "Invalid CSS selector.");
+    }
+    if (needle === undefined)
+      return matches;
+    const found = new Set<Node>(matches);
+    const outer = new Set<Node>();
+    for (const element of matches)
+      for (let node: Node | null = element.parentNode; node; node = node.parentNode ?? (node as ShadowRoot).host ?? null)
+        if (found.has(node))
+          outer.add(node);
+    return matches.filter(element => !outer.has(element));
   }
 
   function resolveTarget(): Element | PageDocumentResult
@@ -289,38 +379,32 @@ export function pageDocument(command: PageCommand): PageDocumentResult
     {
       const snapshot = context.__browserAgentSnapshots?.get(command.generation);
       if (!snapshot || snapshot.url !== location.href || snapshot.root !== document.documentElement)
-        return fail("tab_not_ready", "Stale element ref. Take a new page.snapshot before using refs.");
+        return fail("stale_ref", "Stale element ref. Take a new page.snapshot before using refs.");
       target = snapshot.refs.get(locator.ref);
       if (!target?.isConnected)
-        return fail("tab_not_ready", "Stale or missing element ref. Take a new page.snapshot.");
+        return fail("stale_ref", "Stale or missing element ref. Take a new page.snapshot.");
     }
     else if (locator)
     {
-      let matches: Element[];
-      try
-      {
-        const scanned = scan(document);
-        if (scanned.truncated)
-          return fail("tab_not_ready", "The DOM scan was truncated; locator uniqueness cannot be established. Use a snapshot ref.");
-        matches = scanned.elements.filter(element => visible(element) && (locator.selector ? element.matches(locator.selector)
-          : role(element) === locator.role && name(element) === locator.name));
-      }
-      catch
-      {
-        return fail("tool_args_invalid", "Invalid CSS selector.");
-      }
-      if (matches.length !== 1)
-        return fail("tab_not_ready", `Locator matches ${matches.length} visible elements; use a unique ref from page.snapshot.`);
-      target = matches[0];
+      const matches = locatorMatches(locator);
+      if (!Array.isArray(matches))
+        return matches;
+      const shown = command.includeHidden ? "" : " visible";
+      if (command.nth !== undefined && command.nth >= matches.length)
+        return fail("locator_not_found", `Locator matches ${matches.length}${shown} elements; nth ${command.nth} is out of range (nth counts from 0).`);
+      if (command.nth === undefined && matches.length !== 1)
+        return fail(matches.length ? "locator_ambiguous" : "locator_not_found", `Locator matches ${matches.length}${shown} elements; `
+          + `${command.operation === "read" ? "add nth or all:true, or " : ""}use a unique ref from page.snapshot${locator.query === undefined ? "" : " or a longer query"}.`);
+      target = matches[command.nth ?? 0];
     }
     else if (command.at && command.operation === "locate")
       target = deepHit(command.at.x, command.at.y) ?? undefined;
     else target = document.body;
     if (!target && command.at)
-      return fail("tab_not_ready", "Nothing is drawn at that point of the page. Take a new page.capture and choose the point again.");
+      return fail("locator_not_found", "Nothing is drawn at that point of the page. Take a new page.capture and choose the point again.");
     // The element at a point is drawn there by definition, even when aria-hidden hides it from snapshots.
-    if (!target || !command.at && !visible(target))
-      return fail("tab_not_ready", "The element is not visible. Take a new snapshot after the page is ready.");
+    if (!target || !command.at && !command.includeHidden && !visible(target))
+      return fail("element_not_actionable", "The element is not visible. Take a new snapshot after the page is ready.");
     return target;
   }
 
@@ -339,7 +423,7 @@ export function pageDocument(command: PageCommand): PageDocumentResult
     while (active?.shadowRoot?.activeElement)
       active = active.shadowRoot.activeElement;
     if (!active || !within(target, active) && !within(active, target))
-      return fail("tab_not_ready", "The element does not take keyboard focus. Click it with page.input first, then type without a locator.");
+      return fail("element_not_actionable", "The element does not take keyboard focus. Click it with page.input first, then type without a locator.");
     if (command.prepare === "select")
     {
       if (focusTarget instanceof HTMLInputElement || focusTarget instanceof HTMLTextAreaElement)
@@ -352,7 +436,7 @@ export function pageDocument(command: PageCommand): PageDocumentResult
         getSelection()?.addRange(range);
       }
       else if (!isEditableRole)
-        return fail("tab_not_ready", "fill needs a text field or an editable element.");
+        return fail("element_not_actionable", "fill needs a text field or an editable element.");
     }
     return { ok: true, status: "focused", hidden: document.visibilityState === "hidden" };
   }
@@ -360,7 +444,7 @@ export function pageDocument(command: PageCommand): PageDocumentResult
   function runLocate(target: Element): PageDocumentResult
   {
     if (!(target instanceof HTMLElement || target instanceof SVGElement) || target.matches(":disabled") || target.getAttribute("aria-disabled") === "true")
-      return fail("tab_not_ready", "The element cannot be operated or is disabled.");
+      return fail("element_not_actionable", "The element cannot be operated or is disabled.");
     if (command.prepare === "focus" || command.prepare === "select")
       return prepareFocus(target);
     else if (command.prepare !== "pointer")
@@ -391,7 +475,7 @@ export function pageDocument(command: PageCommand): PageDocumentResult
     const boxes = [...target.getClientRects()].map(rect => ({ left: Math.max(rect.left, 0), top: Math.max(rect.top, 0),
       right: Math.min(rect.right, innerWidth), bottom: Math.min(rect.bottom, innerHeight) })).filter(box => box.right - box.left >= 1 && box.bottom - box.top >= 1);
     if (!boxes.length)
-      return fail("tab_not_ready", "The element is outside the visible part of its page. Scroll it into view, then retry.");
+      return fail("element_not_actionable", "The element is outside the visible part of its page. Scroll it into view, then retry.");
     const area = (box: { left: number; top: number; right: number; bottom: number }) => (box.right - box.left) * (box.bottom - box.top);
     const box = boxes.reduce((best, item) => area(item) > area(best) ? item : best);
     let covering: Element | null = null;
@@ -407,29 +491,78 @@ export function pageDocument(command: PageCommand): PageDocumentResult
       }
       return watch({ x, y });
     }
-    return fail("tab_not_ready", `${describe(covering)} covers ${describe(target)}. Close what covers it or scroll, then retry.`);
+    return fail("element_not_actionable", `${describe(covering)} covers ${describe(target)}. Close what covers it or scroll, then retry.`);
   }
 
-  function runRead(target: Element): PageDocumentResult
+  function readContent(target: Element): string
   {
-    let content: string;
     if (command.format === "html")
     {
       const clone = target.cloneNode(true) as Element;
-      for (const element of [clone, ...clone.querySelectorAll("*")])
+      const copies = [clone, ...clone.querySelectorAll("*")];
+      // A clone carries the default value of a field; write the current one into the markup.
+      [target, ...target.querySelectorAll("*")].forEach((original, index) =>
       {
-        if (element.matches("script,style,noscript,input[type=hidden],[hidden],[aria-hidden=true]"))
+        const copy = copies[index];
+        if (original instanceof HTMLTextAreaElement)
+          copy.textContent = original.value;
+        else if (original instanceof HTMLOptionElement)
+          copy.toggleAttribute("selected", original.selected);
+        else if (original instanceof HTMLInputElement && ["checkbox", "radio"].includes(original.type))
+          copy.toggleAttribute("checked", original.checked);
+        else if (original instanceof HTMLInputElement && !["password", "hidden", "file"].includes(original.type))
+          copy.setAttribute("value", original.value);
+      });
+      const removed = `script,style,noscript,input[type=hidden]${command.includeHidden ? "" : ",[hidden],[aria-hidden=true]"}`;
+      for (const element of copies)
+      {
+        if (element.matches(removed))
           element.remove();
         for (const attribute of [...element.attributes])
           if (/^on/i.test(attribute.name) || attribute.name === "value" && element.matches("input[type=password]"))
             element.removeAttribute(attribute.name);
       }
-      content = clone.outerHTML;
+      return clone.outerHTML;
     }
     else if (command.format === "text" || command.format === undefined)
-      content = visibleText(target);
+      return fieldText(target) ?? visibleText(target, { fields: true, hidden: command.includeHidden });
     else throw new Error("Unknown read format.");
-    return { ok: true, content: content.slice(0, command.limit), truncated: content.length > command.limit };
+  }
+
+  function runRead(target: Element): PageDocumentResult
+  {
+    const content = readContent(target);
+    const result: PageDocumentResult = { ok: true, content: content.slice(0, command.limit), truncated: content.length > command.limit };
+    // HTML of an empty page still holds its markup, so emptiness is judged by the text in both formats.
+    const empty = !(command.format === "html" ? visibleText(target, { fields: true }) : content).trim();
+    const frames = command.locator || !empty ? 0
+      : scan(document).elements.filter(element => (element instanceof HTMLIFrameElement || element instanceof HTMLFrameElement) && visible(element)).length;
+    if (frames)
+      result.hint = `This frame has no text; the page shows its content in ${frames} frame${frames === 1 ? "" : "s"}. `
+        + "Take a page.snapshot and read with the frameId of the frame you need; frames whose origin is not approved are listed under blockedFrames.";
+    return result;
+  }
+
+  function runReadAll(): PageDocumentResult
+  {
+    const matches = locatorMatches(command.locator!);
+    if (!Array.isArray(matches))
+      return matches;
+    const items: string[] = [];
+    let used = 0;
+    for (const element of matches)
+    {
+      const content = readContent(element);
+      if (used + content.length > command.limit)
+      {
+        if (used < command.limit)
+          items.push(content.slice(0, command.limit - used));
+        return { ok: true, items, count: matches.length, truncated: true };
+      }
+      items.push(content);
+      used += content.length;
+    }
+    return { ok: true, items, count: matches.length, truncated: false };
   }
 
   function runHighlight(target: Element): PageDocumentResult
@@ -583,7 +716,7 @@ export function pageDocument(command: PageCommand): PageDocumentResult
     if (command.action === "highlight")
       return runHighlight(target);
     if (!(target instanceof HTMLElement) || target.matches(":disabled") || target.getAttribute("aria-disabled") === "true")
-      return fail("tab_not_ready", "The element cannot be operated or is disabled.");
+      return fail("element_not_actionable", "The element cannot be operated or is disabled.");
     switch (command.action)
     {
       case "click": {
@@ -600,7 +733,7 @@ export function pageDocument(command: PageCommand): PageDocumentResult
       }
       case "fill": case "type":
         if (!insert(target, command.text!, command.action === "fill"))
-          return fail("tab_not_ready", "This is not an editable text field, or the editor refused text insertion.");
+          return fail("element_not_actionable", "This is not an editable text field, or the editor refused text insertion.");
         break;
       case "select": {
         const failed = runSelect(target);
@@ -614,7 +747,7 @@ export function pageDocument(command: PageCommand): PageDocumentResult
         if (target.checked !== command.checked)
           target.click();
         if (target.checked !== command.checked)
-          return fail("tab_not_ready", "The page did not accept the checked state.");
+          return fail("element_not_actionable", "The page did not accept the checked state.");
         break;
       case "press":
         runPress(target);
@@ -654,6 +787,8 @@ export function pageDocument(command: PageCommand): PageDocumentResult
   else if (command.operation !== "read" && command.operation !== "act" && command.operation !== "locate")
     throw new Error("Unknown page operation.");
 
+  if (command.operation === "read" && command.all)
+    return runReadAll();
   const resolved = resolveTarget();
   if ("ok" in resolved)
     return resolved;

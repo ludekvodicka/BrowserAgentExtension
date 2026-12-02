@@ -1,9 +1,17 @@
 import type { BrowserTool } from "../../browserTool.ts";
-import { conversationArgs, conversationTab, readThread } from "./gmailTabs.ts";
+import { gmailArgs, isFailure } from "./gmailArgs.ts";
+import type { ArgRule } from "./gmailArgs.ts";
+import { conversationRules, conversationSelection, conversationTab, readThread, stepFailure } from "./gmailTabs.ts";
 
 const idPattern = /^[0-9a-f]{8,24}:[0-9.]{1,20}$/;
 // The native host fails a request 15 seconds after it arrives; a download still running then is reported as such.
 const waitMs = 12_000;
+const usage = "Use no --args, or --args with account, tabId (a Gmail tab from page.tabs), threadId (from appdata.gmail.search, beside account or tabId) and ids (attachment ids from appdata.gmail.thread).";
+const rules: Record<string, ArgRule> = {
+  ...conversationRules,
+  ids: { type: "array", expected: "1 to 50 attachment ids from appdata.gmail.thread, such as [\"18f2a0c3d4e5f607:0.1\"]",
+    valid: value => Array.isArray(value) && value.length > 0 && value.length <= 50 && value.every(id => typeof id === "string" && idPattern.test(id)) },
+};
 
 type Saved = { id: string; name: string; state: "complete" | "in_progress" | "interrupted"; path: string | null; bytes: number | null; error?: string };
 
@@ -35,25 +43,30 @@ export const gmailAttachments: BrowserTool = {
   async run(args = {})
   {
     const deadline = Date.now() + waitMs;
-    const selection = conversationArgs(args);
-    const ids = selection === null ? null : (args as Record<string, unknown>).ids;
-    if (selection === null || Object.keys(args as object).some(key => !["account", "tabId", "threadId", "ids"].includes(key))
-      || !(ids === undefined || Array.isArray(ids) && ids.length > 0 && ids.length <= 50 && ids.every(id => typeof id === "string" && idPattern.test(id))))
-      return { ok: false, code: "tool_args_invalid", message: "Use no --args, or --args with account, tabId (a Gmail tab from page.tabs), threadId (from appdata.gmail.search, beside account or tabId) and ids (attachment ids from appdata.gmail.thread)." };
+    const fields = gmailArgs(args, rules, usage);
+    if (isFailure(fields))
+      return fields;
+    const selection = conversationSelection(fields, usage);
+    if ("ok" in selection)
+      return selection;
+    const ids = fields.ids as string[] | undefined;
+    let step = "find the Gmail tab";
     try
     {
       const tab = await conversationTab(selection);
       if ("ok" in tab)
         return tab;
+      step = `read conversation ${tab.info.threadId} through tab ${tab.tabId}`;
       const thread = await readThread(tab);
       if ("ok" in thread)
         return thread;
       const listed = thread.messages.flatMap(message => message.attachments).filter(attachment => attachment.id !== null);
-      const wanted = ids === undefined ? listed : listed.filter(attachment => (ids as string[]).includes(attachment.id!));
-      const missing = ids === undefined ? [] : (ids as string[]).filter(id => !listed.some(attachment => attachment.id === id));
+      const wanted = ids === undefined ? listed : listed.filter(attachment => ids.includes(attachment.id!));
+      const missing = ids === undefined ? [] : ids.filter(id => !listed.some(attachment => attachment.id === id));
       if (missing.length)
         return { ok: false, code: "tool_args_invalid", message: `The conversation has no attachment ${missing.join(", ")}; read appdata.gmail.thread for its ids.` };
       const folder = `browser-agent/gmail/${thread.threadId.replace(/^thread-[af]:/, "")}`;
+      step = `download ${wanted.length} attachment(s)`;
       // All downloads start at once: one by one, a conversation with dozens of files outlasts the host's limit.
       const downloads = await Promise.all(wanted.map(attachment =>
       {
@@ -64,9 +77,9 @@ export const gmailAttachments: BrowserTool = {
       const saved: Saved[] = await Promise.all(wanted.map(async (attachment, index) => ({ id: attachment.id!, name: attachment.name, ...await settle(downloads[index], deadline) })));
       return { ok: true, value: { account: thread.account, tabId: thread.tabId, threadId: thread.threadId, subject: thread.subject, saved } };
     }
-    catch
+    catch (error)
     {
-      return { ok: false, code: "extension_error", message: "Could not save the Gmail attachments. Check the open Gmail tab and retry, or reload the extension." };
+      return stepFailure("save the Gmail attachments", step, error);
     }
   },
 };

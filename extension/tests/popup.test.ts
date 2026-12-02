@@ -45,7 +45,7 @@ it("has no tab bar and no tool settings: only state, Agent access, facts, recent
   expect([...document.querySelectorAll("button")].map(button => button.textContent)).toEqual(["Open full log", "Settings ↗"]);
 });
 
-it("lists the newest 5 requests first and marks a refusal", async () =>
+it("lists the newest 5 requests first, marks a refusal and shows invalid arguments as an agent error", async () =>
 {
   const { document } = await setup();
   const rows = [...document.querySelectorAll("#requests li")];
@@ -53,6 +53,10 @@ it("lists the newest 5 requests first and marks a refusal", async () =>
   expect(rows[0].textContent).toContain("tool.6 · cli");
   expect(rows[0].querySelector(".refused")!.textContent).toBe("tool_denied");
   expect(rows[4].textContent).toContain("tool.2 · cli");
+  const invalid = await setup({ log: [{ at: "2026-01-01T10:00:00Z", tool: "page.act", caller: "cli", outcome: "tool_args_invalid" }] });
+  const agentError = invalid.document.querySelector("#requests li .agent-error")!;
+  expect(agentError.textContent).toBe("tool_args_invalid (agent error)");
+  expect(invalid.document.querySelector("#requests .refused")).toBeNull();
   const empty = await setup({ log: [] });
   expect(empty.document.getElementById("requests")!.textContent).toBe("No requests yet.");
 });

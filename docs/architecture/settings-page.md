@@ -23,12 +23,15 @@ decisions on 2026-11-27:
 - **Agent access** switch: off refuses every request at once.
 - **Waiting for you** card: the `waiting` view of each group panel (`ToolGroup.panel`). The site
   panel shows pending site requests and **Allow this site** for an active tab that is not approved or
-  pending; the debug panel shows a pending debug request. The card is hidden when no panel renders a
+  pending; the requests of one `page.requestAccess` call with `urls` share a `group` and show as one
+  row with every origin, a **Deny** beside each, the callers and the earliest expiry, and
+  **Approve all N**, which asks the browser once for all their hosts. The
+  debug panel shows a pending debug request. The card is hidden when no panel renders a
   row, and its title counts the `[data-pending]` rows.
 - Facts: enabled tools, then the `facts` of the `status` answer. Page control gives "Approved sites"
   and "Debugger" (`DebuggerSessions.state()`: attached tabs, seconds until the idle session detaches,
   or "working" while a call runs).
-- The last 5 requests, newest first, refusals in red.
+- The last 5 requests, newest first, refusals in red, agent errors in amber (see Activity log below).
 - **Open full log** opens `options.html#log`; **Settings** opens the section stored in
   `settingsSection` (the settings page writes it on every section change), else `#profile`.
 
@@ -37,7 +40,7 @@ decisions on 2026-11-27:
 - Sidebar generated from the registry data `sections` and `groups`: **Profile and access**, one entry
   per tool group with `on/total` of the switch cards (a card counts only when all its tools are on)
   or of the tool rows, and a badge with the group panel's pending rows, then **Activity log** with the
-  number of refusals. Below 720 px the sidebar becomes a `<select>`.
+  number of refusals (agent errors not counted). Below 720 px the sidebar becomes a `<select>`.
 - One section per hash: `#profile`, `#<section>-<group>` (`sectionId`, for example `#page-control`,
   `#debug-console`, `#appdata-slack`) and `#log`; an unknown hash shows `#profile`. Back, forward and
   bookmarks work.
@@ -47,9 +50,15 @@ decisions on 2026-11-27:
   as chips, and the line `status.switches[switchKey]` gives, if any), or one row per tool with its
   hosts. A change to any of them redraws every checkbox and count.
 - Page control: one site table with status pills, the pending row first with **Deny** and
-  **Approve**, **Remove** for every other row, a text filter, and **+ Add** for a typed origin.
-- Activity log: filters by tool, caller and result (All, OK, Refused), newest first, updated from
-  `chrome.storage.onChanged`; **Clear log** sends `clear-log` to the background.
+  **Approve** (plus **Approve all N** and the line "Asked together with ..." naming the other
+  origins when the row belongs to a group of pending requests),
+  **Remove** for every other row, a text filter, and **+ Add** for a typed origin.
+- Activity log: filters by tool, caller and result (All, OK, Refused, Agent errors), newest first,
+  updated from `chrome.storage.onChanged`; **Clear log** sends `clear-log` to the background.
+  `outcomeKind` in `extension/src/pageData.ts` sorts each outcome: `ok`, `agent-error` for
+  `tool_args_invalid` (shown as "tool_args_invalid (agent error)"), else `refused`. Reason
+  (2026-12-02): invalid arguments are the agent's own mistake, and counting them as refusals sent the
+  user looking for a switch that was already on.
 
 **Opening the settings page:** `openSettings(section)` in `extension/src/extensionPages.ts` finds an
 open settings tab through `chrome.runtime.getContexts` and switches its hash and focus, else it opens
@@ -81,6 +90,17 @@ partial switch although the user had turned on all three switches.
 - **Allow all includes `sensitive` tools** (Slack session cookies). Their values still go only into
   the `--out` file.
 
+## Refusal names the switch
+
+A `tool_denied` refusal for a tool that is off names what the user sees in the settings page:
+`approvalHint` in `extension/src/dispatcher.ts` looks up the tool's group in the registry `sections`
+and `groups` that `background.ts` passes to `createDispatcher`, and names the section and the
+`ToolGroup.switches` entry that holds the tool, else **Allow all of <group>** with the single tool as
+the alternative. Example: `Turn on "Allow file downloads from approved sites" in the Page control
+section of this profile's Browser Agent settings.` Reason (2026-12-02): the old message named only the
+tool title, which matches no switch in a switch group. A caller that passes no catalog (tests that
+drive their own tools) gets the tool title as before.
+
 ## Background messages
 
 `extension/src/background.ts` answers only `fromExtensionPage(sender)`: the extension's own ID and the
@@ -96,7 +116,7 @@ extension gets no answer.
 
 ## Constraints
 
-- **The permission prompt stays inside the click.** Approve, Allow this site, + Add and a tool switch
+- **The permission prompt stays inside the click.** Approve, Approve all, Allow this site, + Add and a tool switch
   call `chrome.permissions.request` before the first `await` of their handler, in the popup and in the
   settings page alike.
 - **Generic pages know no tool.** `popup.ts` and `options.ts` read tools, groups, panels, facts and
@@ -117,4 +137,5 @@ extension gets no answer.
 | Panels with `waiting` and `settings` views | `extension/src/siteAccessPanel.ts`, `extension/src/debugAccessPanel.ts` |
 | Grant units, group approval and sync | `extension/src/grants.ts`, `extension/src/profileState.ts`, `extension/tests/grants.test.ts` |
 | Live facts and switch lines | `statusSources` in `extension/src/tools/toolRegistry.ts`, `pageStatus` in `extension/src/tools/page/pageStatus.ts`, `DebuggerSessions.state()` |
+| Refusal hint | `approvalHint` in `extension/src/dispatcher.ts`, `extension/tests/dispatcher.test.ts` |
 | Tests | `extension/tests/popup.test.ts`, `extension/tests/options.test.ts`, `extension/tests/extensionPages.test.ts` |

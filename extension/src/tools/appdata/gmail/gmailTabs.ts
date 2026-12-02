@@ -1,6 +1,10 @@
-import type { ToolFile } from "../../../../../shared/protocol.ts";
-import type { ToolResult } from "../../browserTool.ts";
+import type { ToolFailure } from "../../browserTool.ts";
+import { agentTabs } from "../../browser/tabs/agentTabs.ts";
+import { accountRule, invalidArgs, tabIdRule, threadIdRule } from "./gmailArgs.ts";
+import type { GmailArgs } from "./gmailArgs.ts";
 import { gmailComposePage } from "./gmailComposePage.ts";
+import type { GmailComposeRequest } from "./gmailComposePage.ts";
+import { gmailDiscardPage } from "./gmailDiscardPage.ts";
 import { gmailTabPage } from "./gmailTabPage.ts";
 import type { GmailTabInfo } from "./gmailTabPage.ts";
 import { gmailThreadPage } from "./gmailThreadPage.ts";
@@ -11,35 +15,32 @@ export type GmailAccountTab = { tabId: number; windowId: number; index: number; 
 export type GmailTab = { tabId: number; info: SignedInInfo & { threadId: string } };
 export type GmailThread = { account: string; tabId: number; threadId: string; subject: string; messages: GmailMessage[] };
 export type ConversationArgs = { account: string | undefined; tabId: number | undefined; threadId: string | undefined };
+export type Filled = { attached: { name: string; shown: boolean }[]; discarded: number; bodyVerified: boolean | null };
+// leftOpen: a compose window or reply with content stays open in the tab after the refusal.
+export type ComposeRefusal = { failure: ToolFailure; leftOpen: boolean };
 
-export const addressPattern = /^[^\s@<>,;"]+@[^\s@<>,;"]+$/;
-// The same rule as gmailThreadPage, which repeats it because a page function cannot import.
-const threadIdPattern = /^thread-(f:|a:r-?)\d{1,30}$/;
+export const conversationRules = { account: accountRule, tabId: tabIdRule, threadId: threadIdRule };
+// A new Gmail tab shows its conversation after Gmail's own start; the host answers the whole request within 30 seconds.
+const openWaitMs = 15_000;
 
-export const isTabId = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-export const accountArgs = (args: unknown): string | undefined | null =>
+// The account, tab and thread of the conversation tools, from --args that gmailArgs already checked.
+export function conversationSelection(fields: GmailArgs, usage: string): ConversationArgs | ToolFailure
 {
-  if (typeof args !== "object" || args === null || Array.isArray(args))
-    return null;
-  const account = (args as Record<string, unknown>).account;
-  return account === undefined || typeof account === "string" && addressPattern.test(account) ? account : null;
-};
-
-// The account, tab and thread of the conversation tools; null when one is malformed, or a threadId has neither account nor tabId to
-// name its account.
-export const conversationArgs = (args: unknown): ConversationArgs | null =>
-{
-  const account = accountArgs(args);
-  if (account === null)
-    return null;
-  const { tabId, threadId } = args as Record<string, unknown>;
-  if (!(tabId === undefined || isTabId(tabId)))
-    return null;
-  if (!(threadId === undefined || typeof threadId === "string" && threadIdPattern.test(threadId) && (account !== undefined || tabId !== undefined)))
-    return null;
+  const { account, tabId, threadId } = fields as Partial<ConversationArgs>;
+  if (threadId !== undefined && account === undefined && tabId === undefined)
+    return invalidArgs("\"threadId\" needs \"account\" or \"tabId\" beside it to name the Gmail account it belongs to", usage);
   return { account, tabId, threadId };
-};
+}
+
+// A reason the Gmail tools word themselves. A browser error's own text stays out of a result: a download error can repeat its URL,
+// which carries Gmail's request key.
+export class GmailStepError extends Error {}
+
+// The failure of a Gmail tool whose step threw, naming the step and, for a GmailStepError, the reason.
+export const stepFailure = (action: string, step: string, error: unknown): ToolFailure => ({ ok: false, code: "extension_error",
+  message: `Could not ${action}: the step "${step}" failed (${error instanceof GmailStepError ? error.message : "the browser refused the call"}). Check that Gmail tab, then retry once; if it fails again, reload the extension.` });
 
 async function signedInInfo(tabId: number): Promise<SignedInInfo | null>
 {
@@ -48,8 +49,17 @@ async function signedInInfo(tabId: number): Promise<SignedInInfo | null>
   return info?.account && info.ik && info.user ? { ...info, account: info.account, ik: info.ik, user: info.user } : null;
 }
 
+// A tab that is still loading (one the agent has just opened) gets until the deadline to show a signed-in Gmail.
+async function loadedInfo(tabId: number, until: (info: SignedInInfo) => boolean, ms: number): Promise<SignedInInfo | null>
+{
+  let info = await signedInInfo(tabId);
+  for (const end = Date.now() + ms; !(info && until(info)) && Date.now() < end; info = await signedInInfo(tabId))
+    await sleep(300);
+  return info;
+}
+
 // The signed-in Gmail tabs of the given account when one is named, the one the user viewed last first.
-export async function accountTabs(account: string | undefined): Promise<GmailAccountTab[] | ToolResult>
+export async function accountTabs(account: string | undefined): Promise<GmailAccountTab[] | ToolFailure>
 {
   const tabs = await chrome.tabs.query({ url: "https://mail.google.com/mail/*", discarded: false });
   const read = await Promise.all(tabs.map(async ({ id, windowId, index, lastAccessed }) =>
@@ -70,7 +80,7 @@ export async function accountTabs(account: string | undefined): Promise<GmailAcc
 // With threadId: that conversation, read through the session of the named tab or of the account's last viewed tab; no tab needs to
 // show it. Otherwise the named tab when tabId is given (account then only checks it), else the Gmail tab whose open conversation
 // the user looked at last, of the given account when one is named. An agent's navigation inside a tab does not change lastAccessed.
-export async function conversationTab({ account, tabId, threadId }: ConversationArgs): Promise<GmailTab | ToolResult>
+export async function conversationTab({ account, tabId, threadId }: ConversationArgs): Promise<GmailTab | ToolFailure>
 {
   if (threadId === undefined)
     return tabId === undefined ? lastConversationTab(account) : namedConversationTab(tabId, account);
@@ -78,13 +88,13 @@ export async function conversationTab({ account, tabId, threadId }: Conversation
   return "ok" in tab ? tab : { tabId: tab.tabId, info: { ...tab.info, threadId } };
 }
 
-// The signed-in Gmail tab named by tabId, of the given account when one is named.
-export async function namedTab(tabId: number, account: string | undefined): Promise<{ tabId: number; info: SignedInInfo } | ToolResult>
+// The signed-in Gmail tab named by tabId, of the given account when one is named. A tab still loading gets time to sign in.
+export async function namedTab(tabId: number, account: string | undefined): Promise<{ tabId: number; info: SignedInInfo } | ToolFailure>
 {
   const tab = await chrome.tabs.get(tabId).catch(() => null);
-  if (!tab?.url?.startsWith("https://mail.google.com/mail/") || tab.discarded)
+  if (!(tab?.pendingUrl ?? tab?.url)?.startsWith("https://mail.google.com/mail/") || tab.discarded)
     return { ok: false, code: "tab_missing", message: `Tab ${tabId} is not an open Gmail tab (mail.google.com/mail/) in this browser profile; take the tabId from page.tabs.` };
-  const info = await signedInInfo(tabId);
+  const info = tab.status === "loading" ? await loadedInfo(tabId, () => true, openWaitMs) : await signedInInfo(tabId);
   if (!info)
     return { ok: false, code: "not_signed_in", message: `Gmail in tab ${tabId} shows no signed-in account. Sign in or reload that tab, then retry.` };
   if (account !== undefined && info.account.toLowerCase() !== account.toLowerCase())
@@ -92,7 +102,7 @@ export async function namedTab(tabId: number, account: string | undefined): Prom
   return { tabId, info };
 }
 
-async function namedConversationTab(tabId: number, account: string | undefined): Promise<GmailTab | ToolResult>
+async function namedConversationTab(tabId: number, account: string | undefined): Promise<GmailTab | ToolFailure>
 {
   const named = await namedTab(tabId, account);
   if ("ok" in named)
@@ -103,7 +113,7 @@ async function namedConversationTab(tabId: number, account: string | undefined):
   return { tabId, info: { ...info, threadId: info.threadId } };
 }
 
-async function lastConversationTab(account: string | undefined): Promise<GmailTab | ToolResult>
+async function lastConversationTab(account: string | undefined): Promise<GmailTab | ToolFailure>
 {
   const tabs = await accountTabs(account);
   if ("ok" in tabs)
@@ -114,37 +124,104 @@ async function lastConversationTab(account: string | undefined): Promise<GmailTa
   return { tabId: chosen.tabId, info: { ...chosen.info, threadId: chosen.info.threadId! } };
 }
 
-// Opens a reply (or takes the tab's only compose window), types the body and attaches the files; returns the attach outcome
-// and how many earlier drafts it discarded.
-export async function fillCompose(tabId: number, reply: "reply" | "replyAll" | null, body: string | null, files: ToolFile[], from: string | null = null,
-  replaceDraft = false): Promise<{ attached: { name: string; shown: boolean }[]; discarded: number } | ToolResult>
+export async function closeAgentTab(tabId: number): Promise<void>
+{
+  await chrome.tabs.remove(tabId).catch(() => undefined);
+  await agentTabs.forget(tabId);
+}
+
+// Opens conversation threadId of the account of `tab` in a new tab beside it, recorded as the agent's, and waits until Gmail shows
+// it. Gmail's link to a conversation is the hexadecimal form of the number in a thread-f id; a thread-a id has no such link.
+export async function openConversation(tab: GmailTab): Promise<GmailTab | ToolFailure>
+{
+  const { account, user, threadId } = tab.info;
+  const number = /^thread-f:(\d+)$/.exec(threadId)?.[1];
+  if (!number)
+    return { ok: false, code: "tool_args_invalid", message: `Conversation ${threadId} has no Gmail link to open it by. Open it in a Gmail tab through Page control and call again with that tabId instead of threadId.` };
+  const beside = await chrome.tabs.get(tab.tabId);
+  const opened = await chrome.tabs.create({ windowId: beside.windowId, index: beside.index + 1, active: true,
+    url: `https://mail.google.com/mail/u/${user}/#all/${BigInt(number).toString(16)}` });
+  if (opened.id === undefined)
+    throw new GmailStepError("the browser returned no id for the new tab");
+  await agentTabs.record(opened.id);
+  const info = await loadedInfo(opened.id, shown => shown.threadId === threadId, openWaitMs);
+  if (info?.threadId !== threadId)
   {
-  const [injection] = await chrome.scripting.executeScript({ target: { tabId }, func: gmailComposePage, args: [reply, body, files, from, replaceDraft] });
+    await closeAgentTab(opened.id);
+    return { ok: false, code: "tab_not_ready", message: `Gmail of ${account} did not show conversation ${threadId} within ${openWaitMs / 1000} seconds in the tab it opened; that tab is closed again. Check the threadId and account, then retry once.` };
+  }
+  return { tabId: opened.id, info: { ...info, threadId } };
+}
+
+// Opens a reply (or takes the tab's only compose window), types the body, reads it back and attaches the files.
+export async function fillCompose(tabId: number, request: GmailComposeRequest): Promise<Filled | ComposeRefusal>
+{
+  const { from } = request;
+  const [injection] = await chrome.scripting.executeScript({ target: { tabId }, func: gmailComposePage, args: [request] });
   const result = injection?.result;
-  switch (result?.kind)
+  if (!result)
+    throw new GmailStepError(`the script in tab ${tabId} returned no result; the tab navigated or reloaded`);
+  const refusal = (code: ToolFailure["code"], message: string, leftOpen = false): ComposeRefusal => ({ failure: { ok: false, code, message }, leftOpen });
+  switch (result.kind)
   {
     case "filled":
-      return { attached: result.attached, discarded: result.discarded };
+      return { attached: result.attached, discarded: result.discarded, bodyVerified: result.bodyVerified };
     case "no_reply_link":
-      return { ok: false, code: "tab_not_ready", message: "Gmail shows no reply link below the open conversation. Scroll to its end or open it again, then retry." };
+      return refusal("tab_not_ready", `Gmail in tab ${tabId} shows no reply link below the open conversation. Scroll to its end or open it again, then retry.`);
     case "no_message":
-      return { ok: false, code: "tab_not_ready", message: `The open conversation shows no message from ${from}. Check the address or expand the conversation's messages, then retry.` };
+      return refusal("tab_not_ready", `The conversation in tab ${tabId} shows no message from ${from}. Check the address or expand the conversation's messages, then retry.`);
     case "no_message_reply":
-      return { ok: false, code: "extension_error", message: `Gmail showed no reply button on the message from ${from}. Expand that message, then retry.` };
+      return refusal("extension_error", `Gmail in tab ${tabId} showed no reply button on the message from ${from}. Expand that message, then retry.`);
     case "no_discard":
-      return { ok: false, code: "extension_error", message: `An open draft to ${from} did not close on Gmail's discard button. Nothing was typed; discard it by hand, then retry.` };
+      return refusal("extension_error", `An open draft to ${from} in tab ${tabId} did not close on Gmail's discard button. Nothing was typed; ask the user to discard that draft, then retry.`);
     case "other_recipient":
-      return { ok: false, code: "extension_error", message: `A reply opened, but its recipients do not show ${from}. Nothing was typed; discard the empty reply.` };
+      return result.discarded
+        ? refusal("extension_error", `A reply opened in tab ${tabId}, but its recipients do not show ${from}; the tool discarded that empty reply. Check the address, then retry.`)
+        : refusal("extension_error", `A reply opened in tab ${tabId}, but its recipients do not show ${from}, and Gmail's discard button did not close it. Nothing was typed; ask the user to discard the empty reply.`, true);
     case "no_compose":
-      return { ok: false, code: "extension_error", message: "Gmail opened no compose window. Check the Gmail tab and retry." };
+      return refusal("extension_error", `Gmail opened no compose window in tab ${tabId}. Check that tab and retry.`);
     case "no_attach_button":
     case "no_file_input":
-      return { ok: false, code: "extension_error", message: `The draft is open with its text, but Gmail's attach control was not found (${result.kind}). Attach the files by hand.` };
-    default: throw new Error("Unknown Gmail compose result.");
+      return refusal("extension_error", `The draft in tab ${tabId} is open with its text${result.bodyVerified === false ? " (not read back)" : ""}, but Gmail's attach control was not found (${result.kind}). Attach the files by hand.`, true);
+    default: throw new GmailStepError("the script in the Gmail tab returned an unknown result");
   }
 }
 
-export async function readThread(tab: GmailTab): Promise<GmailThread | ToolResult>
+// Discards the draft in a compose tab that appdata.gmail.draft opened in this browser session; refuses any other tab.
+export async function discardDraftTab(tabId: number): Promise<true | ToolFailure>
+{
+  if (!await agentTabs.isGmailDraft(tabId))
+    return { ok: false, code: "tool_denied", message: `Tab ${tabId} holds no draft that appdata.gmail.draft opened in this browser session; only such a draft can be replaced or discarded. Ask the user to delete any other draft.` };
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab)
+  {
+    await agentTabs.forget(tabId);
+    return { ok: false, code: "tab_missing", message: `Tab ${tabId} is closed. Its draft stays in Gmail's Drafts; ask the user to delete it there.` };
+  }
+  // The user may have gone on to another Gmail page in that tab, whose open reply is not this tool's draft.
+  const shown = new URL(tab.url || "about:blank");
+  if (shown.origin !== "https://mail.google.com" || shown.searchParams.get("view") !== "cm")
+    return { ok: false, code: "tab_not_ready", message: `Tab ${tabId} no longer shows the Gmail compose page of its draft. Nothing was discarded; the draft stays in Gmail's Drafts.` };
+  // Gmail can close or leave the compose page once the draft is gone; the script's result is then lost.
+  const [injection] = await chrome.scripting.executeScript({ target: { tabId }, func: gmailDiscardPage }).catch(() => []);
+  const result = injection?.result ?? (await chrome.tabs.get(tabId).catch(() => null) ? undefined : { kind: "discarded" as const });
+  switch (result?.kind)
+  {
+    case "discarded":
+      return true;
+    case "no_compose":
+      return { ok: false, code: "tab_not_ready", message: `Tab ${tabId} shows no draft any more (the user sent or discarded it). Nothing was discarded.` };
+    case "several_composes":
+      return { ok: false, code: "tab_not_ready", message: `Tab ${tabId} shows more than one compose window. Nothing was discarded; ask the user which draft to delete.` };
+    case "no_discard":
+      return { ok: false, code: "extension_error", message: `The draft in tab ${tabId} did not close on Gmail's discard button. Nothing was discarded; ask the user to delete it.` };
+    case undefined:
+      throw new GmailStepError(`the script in tab ${tabId} returned no result`);
+    default: throw new GmailStepError("the discard script returned an unknown result");
+  }
+}
+
+export async function readThread(tab: GmailTab): Promise<GmailThread | ToolFailure>
 {
   const { account, user, ik, threadId } = tab.info;
   const [injection] = await chrome.scripting.executeScript({ target: { tabId: tab.tabId }, func: gmailThreadPage, args: [user, ik, threadId] });
@@ -157,6 +234,9 @@ export async function readThread(tab: GmailTab): Promise<GmailThread | ToolResul
     // Gmail also answers an unknown or foreign threadId with a failed print view.
     case "extension_error":
       return { ok: false, code: "extension_error", message: `Gmail of ${account} did not return conversation ${threadId}. Check the threadId and account, or the Gmail tab, then retry.` };
-    default: throw new Error("Unknown Gmail result.");
+    case undefined:
+      throw new GmailStepError(`the script in tab ${tab.tabId} returned no result; the tab navigated or reloaded`);
+    default: throw new GmailStepError("the conversation script returned an unknown result");
   }
 }
+

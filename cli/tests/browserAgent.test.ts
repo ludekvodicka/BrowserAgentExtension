@@ -10,7 +10,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { protocolVersion } from "../../shared/protocol.ts";
 import type { PipeRequest, ProfileInfo } from "../../shared/protocol.ts";
 import { endpointDirectory, profileEndpoint } from "../../shared/transport.ts";
-import { runCli } from "../browserAgent.ts";
+import { collectTabs, runCli } from "../browserAgent.ts";
 import { requestPipe } from "../pipeClient.ts";
 
 const cleanup: (() => void)[] = [];
@@ -280,4 +280,142 @@ it("writes response.file binary bytes (> 1 MiB) directly to --out, prints metada
   const refused = await runCli(["call", id, "page.download", "--args", "{\"tabId\":7,\"url\":\"https://docs.example/huge.docx\"}", "--out", missingOut]);
   expect(refused).toMatchObject({ exitCode: 3, output: { code: "result_too_large" } });
   expect(existsSync(missingOut)).toBe(false);
+});
+
+async function serve(tools: ProfileInfo["tools"], reply: (request: Extract<PipeRequest, { op: "call" }>) => unknown, agentAccess = true)
+{
+  const profile: ProfileInfo = { instanceId: randomUUID(), label: null, agentAccess, extensionVersion: "0.9.0", protocolVersion, tools };
+  const calls: Extract<PipeRequest, { op: "call" }>[] = [];
+  const sockets = new Set<Socket>();
+  const server = createServer(socket =>
+  {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    socket.on("error", () => {});
+    let buffer = "";
+    socket.on("data", chunk =>
+    {
+      buffer += chunk.toString();
+      if (!buffer.includes("\n"))
+        return;
+      const request = JSON.parse(buffer.split("\n")[0]) as PipeRequest;
+      if (request.op === "describe")
+        socket.end(JSON.stringify({ ok: true, profile }) + "\n");
+      else
+      {
+        calls.push(request);
+        socket.end(JSON.stringify(reply(request)) + "\n");
+      }
+    });
+  });
+  const pipe = profileEndpoint(profile.instanceId);
+  if (process.platform === "darwin")
+    mkdirSync(endpointDirectory(), { recursive: true, mode: 0o700 });
+  server.listen(pipe);
+  await once(server, "listening");
+  cleanup.push(() => { sockets.forEach(socket => socket.destroy()); server.close(); });
+  return { pipe, profile, calls };
+}
+
+const tool = (id: string, enabled = true) => ({ id, section: "page", group: "control", title: id, hosts: [], sensitive: false, enabled });
+
+async function runProcess(args: string[], stdin?: string)
+{
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../browserAgent.ts", import.meta.url)), ...args]);
+  cleanup.push(() => child.kill());
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk: Buffer) => stdout += chunk.toString("utf8"));
+  child.stderr.on("data", (chunk: Buffer) => stderr += chunk.toString("utf8"));
+  child.stdin.end(stdin);
+  const [exitCode] = await once(child, "exit") as [number];
+  return { exitCode, stdout, stderr };
+}
+
+it("a refusal and a usage error also print one code: message line on stderr; success prints nothing there", async () =>
+{
+  const fixture = await fakeProfile();
+  const refused = await runProcess(["call", fixture.profile.instanceId, "fixture.session.read"]);
+  expect(refused.exitCode).toBe(3);
+  expect(JSON.parse(refused.stdout)).toMatchObject({ ok: false, code: "output_required" });
+  expect(refused.stderr).toMatch(/^output_required: .*requires --out <file>.*\n$/);
+  expect(refused.stderr.trim().split("\n")).toHaveLength(1);
+  const usage = await runProcess(["call", fixture.profile.instanceId]);
+  expect(usage.exitCode).toBe(2);
+  expect(usage.stderr).toMatch(/^usage: browser-agent register/);
+  const ok = await runProcess(["list"]);
+  expect(ok).toMatchObject({ exitCode: 0, stderr: "" });
+});
+
+it("takes tool arguments from --args-file or stdin with line breaks and diacritics; a conflict or unreadable source exits 2", async () =>
+{
+  const fixture = await serve([tool("fixture.echo")], request => ({ ok: true, profile: fixture.profile, value: request.args }));
+  const base = fileURLToPath(new URL("../../../.aidocs/temp/", import.meta.url));
+  mkdirSync(base, { recursive: true });
+  const directory = mkdtempSync(join(base, "browser-agent-args-"));
+  cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+  const args = { subject: "Žluťoučký kůň", body: "První řádek\nDruhý řádek \"v uvozovkách\"" };
+  const file = join(directory, "args.json");
+  writeFileSync(file, "﻿" + JSON.stringify(args), "utf8");
+  const call = ["call", fixture.profile.instanceId, "fixture.echo"];
+  expect(await runCli([...call, "--args-file", file])).toMatchObject({ exitCode: 0, output: { ok: true, value: args } });
+  const piped = await runProcess([...call, "--args", "-"], JSON.stringify(args, null, 2));
+  expect(piped.exitCode).toBe(0);
+  expect(JSON.parse(piped.stdout)).toMatchObject({ ok: true, value: args });
+  expect(fixture.calls.map(request => request.args)).toEqual([args, args]);
+  expect(await runCli([...call, "--args-file", file, "--args", "{}"])).toMatchObject({ exitCode: 2, output: { code: "usage", message: expect.stringContaining("once") as unknown } });
+  expect(await runCli([...call, "--args-file", join(directory, "missing.json")])).toMatchObject({ exitCode: 2, output: { message: expect.stringContaining("missing.json") as unknown } });
+  writeFileSync(file, "[1]");
+  expect(await runCli([...call, "--args-file", file])).toMatchObject({ exitCode: 2, output: { code: "usage" } });
+  const badStdin = await runProcess([...call, "--args", "-"], "not json");
+  expect(badStdin.exitCode).toBe(2);
+  expect(fixture.calls).toHaveLength(2);
+});
+
+it("wait-access polls until the approval, stops on a final status and times out while pending", async () =>
+{
+  let statuses = ["pending_approval", "approved"];
+  const fixture = await serve([tool("page.accessStatus"), tool("debug.requestAccess")], request =>
+    ({ ok: true, profile: fixture.profile, value: { status: statuses.length > 1 ? statuses.shift() : statuses[0],
+      ...(request.tool === "page.accessStatus" ? { origin: "https://support.example" } : {}) } }));
+  const id = fixture.profile.instanceId;
+  expect(await runCli(["wait-access", id, "--url", "https://support.example/a", "--timeout", "2"]))
+    .toMatchObject({ exitCode: 0, output: { ok: true, value: { status: "approved", origin: "https://support.example" } } });
+  expect(fixture.calls.map(request => [request.tool, request.args]))
+    .toEqual([["page.accessStatus", { url: "https://support.example/a" }], ["page.accessStatus", { url: "https://support.example/a" }]]);
+  statuses = ["denied"];
+  expect(await runCli(["wait-access", id, "--debug", "Find why the meeting tab is missing"]))
+    .toMatchObject({ exitCode: 3, output: { ok: false, code: "access_not_granted", status: "denied" } });
+  expect(fixture.calls.at(-1)).toMatchObject({ tool: "debug.requestAccess", args: { reason: "Find why the meeting tab is missing" } });
+  statuses = ["pending_approval"];
+  const started = Date.now();
+  expect(await runCli(["wait-access", id, "--url", "https://support.example", "--timeout", "1"]))
+    .toMatchObject({ exitCode: 3, output: { ok: false, code: "wait_timeout", status: "pending_approval" } });
+  expect(Date.now() - started).toBeGreaterThanOrEqual(900);
+  for (const argv of [["wait-access", id], ["wait-access", id, "--url", "u", "--debug", "r"], ["wait-access", id, "--url", "u", "--timeout", "0"],
+    ["wait-access", id, "--url", "u", "--timeout", "1801"], ["wait-access", "--url", "u"], ["tabs", "--bad", "x"], ["tabs", "--url"]])
+    expect(await runCli(argv)).toMatchObject({ exitCode: 2, output: { code: "usage" } });
+});
+
+it("tabs lists page tabs of every profile, filtered by URL, and calls no profile whose access or switch is off", async () =>
+{
+  const tabs = [{ tabId: 1, url: "https://Support.example/ticket/7", title: "Ticket" }, { tabId: 2, url: "https://mail.example/", title: "Mail" }];
+  const refuse = () => ({ ok: false, code: "extension_error", message: "This profile must not be called." });
+  const on = await serve([tool("page.tabs")], () => ({ ok: true, profile: on.profile, value: { tabs } }));
+  const off = await serve([tool("page.tabs", false)], refuse);
+  const closed = await serve([tool("page.tabs")], refuse, false);
+  const old = await serve([], refuse);
+  const denied = await serve([tool("page.tabs")], () => ({ ok: false, code: "permission_missing", message: "fixture: no grant" }));
+  const profiles = [on, off, closed, old, denied].map(({ pipe, profile }) => ({ pipe, profile }));
+  const summary = (profile: ProfileInfo) => ({ instanceId: profile.instanceId, label: null, extensionVersion: "0.9.0" });
+  expect(await collectTabs(profiles, "support.EXAMPLE", "claude")).toEqual([
+    { profile: summary(on.profile), tabs: [tabs[0]] },
+    { profile: summary(off.profile), code: "tool_denied", message: "page.tabs is off in this profile." },
+    { profile: summary(closed.profile), code: "access_off", message: "Agent access is off in this profile." },
+    { profile: summary(old.profile), code: "tool_unknown", message: "This extension build has no page.tabs." },
+    { profile: summary(denied.profile), code: "permission_missing", message: "fixture: no grant" },
+  ]);
+  expect(await collectTabs([profiles[0]], undefined, "claude")).toEqual([{ profile: summary(on.profile), tabs }]);
+  expect(on.calls).toEqual([{ op: "call", protocolVersion, tool: "page.tabs", caller: "claude" }, { op: "call", protocolVersion, tool: "page.tabs", caller: "claude" }]);
+  expect([...off.calls, ...closed.calls, ...old.calls]).toEqual([]);
 });

@@ -19,7 +19,7 @@ const state = new ProfileState(chrome.storage.local);
 const log = new RequestLog(chrome.storage.local);
 const version = chrome.runtime.getManifest().version;
 const describe = async () => describeProfile(await state.read(), tools, version);
-const dispatch = createDispatcher(state, log, tools, chrome.permissions, chrome.action, version);
+const dispatch = createDispatcher(state, log, tools, chrome.permissions, chrome.action, version, { sections, groups });
 const connection = new NativeConnection(chrome.runtime, chrome.alarms, describe, dispatch);
 chrome.runtime.onMessage.addListener((request: unknown, sender, reply) =>
 {

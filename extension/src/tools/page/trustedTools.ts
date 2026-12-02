@@ -1,4 +1,5 @@
 import { isRecord } from "../../../../shared/protocol.ts";
+import type { ToolFile } from "../../../../shared/protocol.ts";
 import type { BrowserTool, ToolFailure, ToolResult } from "../browserTool.ts";
 import { debuggerSessions } from "./debuggerSessions.ts";
 import type { ChildTarget, Send } from "./debuggerSessions.ts";
@@ -6,15 +7,15 @@ import { frameOffset } from "./frameOffsetPage.ts";
 import type { FramePoint } from "./frameOffsetPage.ts";
 import { pageDocument } from "./pageDocument.ts";
 import type { PageCommand, PageDocumentResult, PageLocator } from "./pageDocument.ts";
-import { busy, checkTab, frameTarget, integer, invalid, locatorFrom, missing, tabFor } from "./pageTools.ts";
+import { busy, checkTab, frameIdInvalid, frameTarget, integer, invalid, locatorFrom, missing, tabBusy, tabFor, unknownArgument } from "./pageTools.ts";
 import type { FrameTarget } from "./pageTools.ts";
 import { siteAccess } from "./siteAccess.ts";
 import { jpegSize, keyEvents, mouseButtons, pngSize, typingSteps } from "./trustedInput.ts";
 import type { KeyEvent, MouseButton, Platform } from "./trustedInput.ts";
 
-type InputAction = "click" | "hover" | "type" | "fill" | "press" | "scroll";
+type InputAction = "click" | "hover" | "type" | "fill" | "press" | "scroll" | "upload";
 type InputStep = { action: InputAction; locator?: PageLocator; frameId?: number; at?: FramePoint; text?: string; keys?: KeyEvent[];
-  repeat: number; button: MouseButton; clickCount: number; x: number; y: number }
+  repeat: number; button: MouseButton; clickCount: number; x: number; y: number; files?: ToolFile[] }
   | { action: "wait"; ms: number };
 type InputRequest = { activate: boolean; steps: InputStep[]; batch: boolean };
 type CaptureClip = { x: number; y: number; width: number; height: number };
@@ -22,7 +23,9 @@ type Metrics = { cssLayoutViewport: { clientWidth: number; clientHeight: number 
 
 const platform = (): Platform => /mac/i.test(navigator.platform) ? "mac" : "other";
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-const actionFields: Record<InputAction, string[]> = { click: ["button", "clickCount", "at"], hover: ["at"], type: ["text"], fill: ["text"], press: ["key", "repeat"], scroll: ["x", "y"] };
+const actionFields: Record<InputAction, string[]> = { click: ["button", "clickCount", "at"], hover: ["at"], type: ["text"], fill: ["text"], press: ["key", "repeat"], scroll: ["x", "y"], upload: ["at"] };
+// A page opens its file chooser while it handles the click, or soon after in a menu handler.
+const chooserMs = 3000;
 
 function fillPressStep(args: Record<string, unknown>, step: Extract<InputStep, { action: InputAction }>): InputStep | ToolFailure
 {
@@ -60,7 +63,7 @@ function fillActionStep(action: InputAction, args: Record<string, unknown>, step
       step.x = (args.x as number | undefined) ?? 0;
       step.y = (args.y as number | undefined) ?? 0;
       break;
-    case "hover": break;
+    case "hover": case "upload": break;
     default: throw new Error("Unknown input action.");
   }
   return step;
@@ -75,12 +78,15 @@ function stepFrom(args: Record<string, unknown>, inBatch: boolean): InputStep | 
       return invalid("wait takes ms: an integer from 1 to 10000.");
     return { action: "wait", ms: args.ms as number };
   }
+  if (inBatch && action === "upload")
+    return invalid("upload runs as a single action with --file, not inside steps.");
   if (!Object.hasOwn(actionFields, action))
-    return invalid(`Unknown action. page.input takes click, hover, type, fill, press or scroll${inBatch ? ", or wait inside steps" : ""}.`);
-  const baseAllowed = inBatch ? ["frameId", "ref", "selector", "role", "name", "action"] : ["tabId", "frameId", "ref", "selector", "role", "name", "action", "activate"];
-  const allowed = [...baseAllowed, ...actionFields[action as InputAction]];
-  if (Object.keys(args).some(key => !allowed.includes(key)) || args.frameId !== undefined && !integer(args.frameId))
-    return invalid(`Unknown argument or invalid frameId. ${action} takes ${[...(inBatch ? [] : ["tabId"]), "a locator", ...actionFields[action as InputAction]].join(", ")}.`);
+    return invalid(`Unknown action. page.input takes click, hover, type, fill, press, scroll or upload${inBatch ? ", or wait inside steps" : ""}.`);
+  const baseAllowed = inBatch ? ["frameId", "ref", "selector", "role", "name", "query", "action"] : ["tabId", "frameId", "ref", "selector", "role", "name", "query", "action", "activate"];
+  const refused = unknownArgument(args, [...baseAllowed, ...actionFields[action as InputAction]],
+    `${action} takes ${[...(inBatch ? [] : ["tabId"]), "a locator", ...actionFields[action as InputAction]].join(", ")}.`) ?? frameIdInvalid(args);
+  if (refused)
+    return refused;
   const locator = locatorFrom(args);
   if (locator && "ok" in locator)
     return locator;
@@ -89,8 +95,8 @@ function stepFrom(args: Record<string, unknown>, inBatch: boolean): InputStep | 
   if (args.at !== undefined && (!isRecord(args.at) || Object.keys(args.at).some(key => key !== "x" && key !== "y")
     || [args.at.x, args.at.y].some(value => typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100_000)))
     return invalid("at is {x, y} in CSS pixels of the visible page, 0,0 at its top left (page.capture value: viewport and scale).");
-  if (!locator && args.at === undefined && ["click", "hover", "fill"].includes(action))
-    return invalid(`${action} needs a ref, selector, or role and name${action === "fill" ? "" : ", or a point at"}.`);
+  if (!locator && args.at === undefined && ["click", "hover", "fill", "upload"].includes(action))
+    return invalid(`${action} needs a ref, selector, role with name or query, or query${action === "fill" ? "" : ", or a point at"}.`);
   if (!locator && args.frameId !== undefined)
     return invalid("frameId selects the frame of a selector or role locator; type and press without a locator go to the focused element.");
   const step: Extract<InputStep, { action: InputAction }> = { action: action as InputAction, locator, frameId: args.frameId as number | undefined,
@@ -98,14 +104,29 @@ function stepFrom(args: Record<string, unknown>, inBatch: boolean): InputStep | 
   return fillActionStep(action as InputAction, args, step);
 }
 
-function requestFrom(args: Record<string, unknown>): InputRequest | ToolFailure
+function requestFrom(args: Record<string, unknown>, files: ToolFile[]): InputRequest | ToolFailure
+{
+  const request = parseRequest(args);
+  if ("ok" in request)
+    return request;
+  const step = request.steps[0];
+  const upload = !request.batch && step.action === "upload";
+  if (upload !== files.length > 0)
+    return invalid(upload ? "upload needs the files: pass each with --file." : "Only the upload action takes files; call page.input without --file.");
+  if (step.action === "upload")
+    step.files = files;
+  return request;
+}
+
+function parseRequest(args: Record<string, unknown>): InputRequest | ToolFailure
 {
   if (args.activate !== undefined && typeof args.activate !== "boolean")
     return invalid("activate is a boolean: true brings the tab to the front of its window first.");
   if (args.steps !== undefined)
   {
-    if (Object.keys(args).some(key => key !== "tabId" && key !== "activate" && key !== "steps"))
-      return invalid("Use either steps or a single action, not both. Batch calls take tabId, steps and optional activate.");
+    const refused = unknownArgument(args, ["tabId", "activate", "steps"], "Use either steps or a single action, not both. Batch calls take tabId, steps and optional activate.");
+    if (refused)
+      return refused;
     if (!Array.isArray(args.steps) || !args.steps.length || args.steps.length > 50)
       return invalid("steps must be a non-empty array of at most 50 step objects.");
     const parsed: InputStep[] = [];
@@ -266,7 +287,7 @@ async function performPointer(send: Send, targets: () => ChildTarget[], tabId: n
       return lifted;
   }
   if (top && (top.x < 0 || top.y < 0 || top.x >= viewport.clientWidth || top.y >= viewport.clientHeight))
-    return missing("The point or the frame that holds the element is outside the visible page. Scroll the page with page.input scroll, then retry.");
+    return { ok: false, code: "element_not_actionable", message: "The point or the frame that holds the element is outside the visible page. Scroll the page with page.input scroll, then retry." };
   // Without its own target, input into a frame is routed by the frame positions of the last rendered
   // image. A hidden or covered tab renders none, so a one-pixel capture renders the current layout first.
   if (located!.frameId !== 0 && !sessionId)
@@ -302,6 +323,71 @@ async function performPointer(send: Send, targets: () => ChildTarget[], tabId: n
   return { ok: true, value: at };
 }
 
+// Runs on the chosen file input in an isolated world of its frame (Runtime.callFunctionOn), where page
+// scripts cannot replace DataTransfer or File. Sets the files and fires the events of a person's choice.
+export function setInputFiles(this: HTMLInputElement, files: ToolFile[]): string[]
+{
+  const transfer = new DataTransfer();
+  for (const file of files)
+  {
+    const binary = atob(file.data);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index++)
+      bytes[index] = binary.charCodeAt(index);
+    transfer.items.add(new File([bytes], file.name));
+  }
+  this.files = transfer.files;
+  this.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+  this.dispatchEvent(new Event("change", { bubbles: true }));
+  return Array.from(this.files ?? [], file => file.name);
+}
+
+// A trusted click opens the page's file chooser; with interception on, the browser shows no dialog and names the
+// file input instead. CDP DOM.setFileInputFiles is not used: it takes local paths and refuses an extension without file access.
+async function performUpload(send: Send, targets: () => ChildTarget[], tabId: number, located: FrameTarget | undefined,
+  page: (extra: Partial<PageCommand>) => Promise<PageDocumentResult | undefined>, value: Record<string, unknown>,
+  input: Extract<InputStep, { action: InputAction }>): Promise<ToolResult>
+  {
+  const files = input.files!;
+  const frames = targets().filter(target => target.type === "iframe").map(target => target.sessionId);
+  const intercept = async (enabled: boolean) =>
+  {
+    await send("Page.setInterceptFileChooserDialog", { enabled });
+    // A cross-origin frame is its own target and opens its own file chooser.
+    for (const sessionId of frames)
+      await send("Page.setInterceptFileChooserDialog", { enabled }, sessionId).catch(() => {});
+  };
+  await send("Page.enable");
+  for (const sessionId of frames)
+    await send("Page.enable", {}, sessionId).catch(() => {});
+  await intercept(true);
+  try
+  {
+    const opened = debuggerSessions.nextEvent(tabId, "Page.fileChooserOpened", chooserMs);
+    const clicked = await performPointer(send, targets, tabId, located, page, value, { ...input, action: "click", button: "left", clickCount: 1 });
+    if (!clicked.ok)
+      return clicked;
+    const clickValue = clicked.value as Record<string, unknown>;
+    const chooser = await opened;
+    if (!chooser)
+      return missing(`The click on ${String(clickValue.target)} opened no file chooser: it is not a file input or an element that opens one. Nothing was uploaded. Find the page's upload button or file input in a new page.snapshot.`);
+    const { frameId, mode, backendNodeId } = chooser.params as { frameId: string; mode: string; backendNodeId: number };
+    if (mode === "selectSingle" && files.length > 1)
+      return missing(`The file input takes one file, and ${files.length} were passed. Nothing was uploaded.`);
+    const world = await send("Page.createIsolatedWorld", { frameId, worldName: "browser-agent-upload" }, chooser.sessionId) as { executionContextId: number };
+    const node = await send("DOM.resolveNode", { backendNodeId, executionContextId: world.executionContextId }, chooser.sessionId) as { object: { objectId: string } };
+    const set = await send("Runtime.callFunctionOn", { objectId: node.object.objectId, functionDeclaration: setInputFiles.toString(),
+      arguments: [{ value: files }], returnByValue: true }, chooser.sessionId) as { result: { value?: unknown }; exceptionDetails?: { text: string } };
+    if (set.exceptionDetails || !Array.isArray(set.result.value))
+      return missing(`The file input did not take the files${set.exceptionDetails ? `: ${set.exceptionDetails.text}` : ""}.`);
+    return { ok: true, value: { ...clickValue, status: "uploaded", files: set.result.value } };
+  }
+  finally
+  {
+    await intercept(false).catch(() => {});
+  }
+}
+
 async function perform(send: Send, targets: () => ChildTarget[], tabId: number, located: FrameTarget | undefined, command: PageCommand, input: Extract<InputStep, { action: InputAction }>): Promise<ToolResult>
 {
   if (input.at)
@@ -317,14 +403,16 @@ async function perform(send: Send, targets: () => ChildTarget[], tabId: number, 
   const value = { status: "acted", trusted: true, tabId, action: input.action, ...(located ? { frameId: located.frameId } : {}) };
   if (input.action === "type" || input.action === "press" || input.action === "fill")
     return performKeyboard(send, located, page, value, input);
+  if (input.action === "upload")
+    return performUpload(send, targets, tabId, located, page, value, input);
   return performPointer(send, targets, tabId, located, page, value, input);
 }
 
-async function runInput(args: unknown): Promise<ToolResult>
+async function runInput(args: unknown, files: ToolFile[] = []): Promise<ToolResult>
 {
   if (!isRecord(args))
     return invalid("Use an argument object.");
-  const request = requestFrom(args);
+  const request = requestFrom(args, files);
   if ("ok" in request)
     return request;
   const selected = await tabFor(args);
@@ -333,7 +421,7 @@ async function runInput(args: unknown): Promise<ToolResult>
   const { tab, origin } = selected;
   const tabId = tab.id!;
   if (busy.has(tabId))
-    return missing("Another page operation is running in this tab. Wait for its result before retrying.");
+    return tabBusy;
   busy.add(tabId);
   try
   {
@@ -416,8 +504,12 @@ function clipFrom(value: unknown): CaptureClip | ToolFailure | undefined
 
 async function runCapture(args: unknown): Promise<ToolResult>
 {
-  if (!isRecord(args) || Object.keys(args).some(key => !["tabId", "quality", "format", "clip"].includes(key)))
-    return invalid("page.capture takes tabId and optional format (jpeg or png), quality (1 to 100, jpeg only) and clip ({x, y, width, height}). Use CLI --out <file>.");
+  const usage = "page.capture takes tabId and optional format (jpeg or png), quality (1 to 100, jpeg only) and clip ({x, y, width, height}). Use CLI --out <file>.";
+  if (!isRecord(args))
+    return invalid(usage);
+  const refused = unknownArgument(args, ["tabId", "quality", "format", "clip"], usage);
+  if (refused)
+    return refused;
   const format = (args.format ?? "jpeg") as string;
   if (format !== "jpeg" && format !== "png")
     return invalid("format must be jpeg or png.");
@@ -432,7 +524,7 @@ async function runCapture(args: unknown): Promise<ToolResult>
   const { tab, origin } = selected;
   const tabId = tab.id!;
   if (busy.has(tabId))
-    return missing("Another page operation is running in this tab. Wait for its result before retrying.");
+    return tabBusy;
   busy.add(tabId);
   try
   {
@@ -474,6 +566,6 @@ async function runCapture(args: unknown): Promise<ToolResult>
 const metadata = { section: "page", group: "control", hosts: [] };
 
 export const trustedPageTools: BrowserTool[] = [
-  { ...metadata, id: "page.input", title: "Trusted mouse and keyboard input", sensitive: false, checkAccess: checkTab, run: runInput },
+  { ...metadata, id: "page.input", title: "Trusted mouse and keyboard input", sensitive: false, acceptsFiles: true, checkAccess: checkTab, run: runInput },
   { ...metadata, id: "page.capture", title: "Capture the page without a click (file only)", sensitive: true, checkAccess: checkTab, run: runCapture },
 ];

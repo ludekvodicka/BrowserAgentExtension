@@ -39,3 +39,13 @@ it("leaves an already registered script alone and serializes overlapping syncs",
   expect(s.scripting.registerContentScripts).not.toHaveBeenCalled();
   expect(s.scripting.getRegisteredContentScripts).toHaveBeenCalledTimes(2);
 });
+
+it("registers a script that several enabled tools share once", async () =>
+{
+  const data: Record<string, unknown> = { instanceId: "00000000-0000-4000-8000-000000000000", enabledTools: ["site.read", "site.write"] };
+  const state = new ProfileState({ get: () => Promise.resolve(structuredClone(data)), set: () => Promise.resolve() });
+  const scripting = { getRegisteredContentScripts: vi.fn(() => Promise.resolve([])), registerContentScripts: vi.fn(() => Promise.resolve()),
+    unregisterContentScripts: vi.fn(() => Promise.resolve()) };
+  await new PageScripts(state, [hooked, { ...hooked, id: "site.write" }], { contains: () => Promise.resolve(true) }, scripting).sync();
+  expect(scripting.registerContentScripts).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ id: "site-hook" })]);
+});

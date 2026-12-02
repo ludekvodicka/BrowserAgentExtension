@@ -1,8 +1,9 @@
 import type { ToolFailure } from "../browserTool.ts";
 import { openSettings } from "../../extensionPages.ts";
 
+// group joins the requests of one page.requestAccess call with urls, which the user approves together.
 export type SiteRequest = { origin: string; id: string; caller: string; requestedAt: number; expiresAt: number;
-  status: "pending_approval" | "approved" | "denied" | "expired"; approving?: boolean };
+  status: "pending_approval" | "approved" | "denied" | "expired"; approving?: boolean; group?: string };
 
 export class SiteCapacityError extends Error
 {
@@ -84,26 +85,57 @@ export class SiteAccess
 
   request(origin: string, caller: string, retry: boolean): Promise<SiteRequest>
   {
+    return this.requestMany([origin], caller, retry).then(([site]) => site);
+  }
+
+  // One change for every origin, so the capacity check covers the whole batch and its new requests share a group.
+  requestMany(origins: string[], caller: string, retry: boolean): Promise<SiteRequest[]>
+  {
     return this.change(async sites =>
     {
-      const existing = sites.find(site => site.origin === origin);
-      if (existing && (existing.status === "pending_approval" || existing.status === "approved" && !await this.check(origin)
-        || !retry && (existing.status === "denied" || existing.status === "expired")))
-        return existing;
-      const request: SiteRequest = { origin, caller, id: crypto.randomUUID(), requestedAt: Date.now(), expiresAt: Date.now() + 600_000, status: "pending_approval" };
-      if (existing)
-        sites.splice(sites.indexOf(existing), 1, request);
-      else
+      const group = origins.length > 1 ? crypto.randomUUID() : undefined;
+      const result: SiteRequest[] = [];
+      for (const origin of origins)
       {
-        if (sites.length >= 100)
-          throw new SiteCapacityError();
-        sites.push(request);
+        const existing = sites.find(site => site.origin === origin);
+        if (existing && (existing.status === "approved" && !await this.check(origin)
+          || !retry && (existing.status === "denied" || existing.status === "expired")))
+        {
+          result.push(existing);
+          continue;
+        }
+        if (existing?.status === "pending_approval")
+        {
+          if (group)
+            existing.group = group;
+          result.push(existing);
+          continue;
+        }
+        const request: SiteRequest = { origin, caller, id: crypto.randomUUID(), requestedAt: Date.now(), expiresAt: Date.now() + 600_000,
+          status: "pending_approval", ...(group ? { group } : {}) };
+        if (existing)
+          sites.splice(sites.indexOf(existing), 1, request);
+        else
+        {
+          if (sites.length >= 100)
+            throw new SiteCapacityError();
+          sites.push(request);
+        }
+        result.push(request);
       }
-      return request;
+      return result;
     });
   }
 
   beginApproval(origin: string, id: string | null): Promise<void>
+  {
+    return this.markApproval(origin, id).then(() => this.completeApprovals());
+  }
+
+  // The approval UI marks first and completes after the browser prompt: a site whose host Chrome already holds
+  // would otherwise turn approved while the prompt for the other sites of the click is still open, and stay
+  // approved when the user declines it.
+  markApproval(origin: string, id: string | null): Promise<void>
   {
     return this.change(sites =>
     {
@@ -124,7 +156,7 @@ export class SiteAccess
         }
       }
       site!.approving = true;
-    }).then(() => this.completeApprovals());
+    });
   }
 
   completeApprovals(): Promise<void>
