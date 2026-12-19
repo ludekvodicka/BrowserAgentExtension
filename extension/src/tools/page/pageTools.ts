@@ -41,7 +41,7 @@ export async function tabFor(args: unknown): Promise<{ tab: chrome.tabs.Tab; ori
   const tab = await chrome.tabs.get(args.tabId as number).catch(() => null);
   if (!tab)
     return { ok: false, code: "tab_missing", message: "The requested tab is closed. Use page.tabs again." };
-  const origin = webOrigin(tab.url);
+  const origin = webOrigin(tab.url || await agentTabs.url(args.tabId as number));
   if (!origin)
     return { ok: false, code: "permission_missing", message: "This tab has no accessible web URL. Use page.requestAccess with its http(s) URL." };
   const refused = await siteAccess.check(origin);
@@ -437,15 +437,17 @@ async function accessOrigins(operation: "requestAccess" | "accessStatus", args: 
     return invalid("retry must be a boolean.");
   if (args.urls !== undefined && (!Array.isArray(args.urls) || !args.urls.length || args.urls.length > maxRequestUrls))
     return invalid(`urls must be an array of 1 to ${maxRequestUrls} http(s) URLs.`);
+  const tab = args.tabId === undefined ? null : await chrome.tabs.get(args.tabId as number).catch(() => null);
   const urls: unknown[] = Array.isArray(args.urls) ? args.urls
-    : [args.tabId === undefined ? args.url : (await chrome.tabs.get(args.tabId as number).catch(() => null))?.url];
+    : [args.tabId === undefined ? args.url : tab?.url || tab && await agentTabs.url(args.tabId as number)];
   const origins: string[] = [];
   for (const [index, url] of urls.entries())
   {
     const origin = webOrigin(url);
     if (!origin)
       return invalid(args.urls !== undefined ? `urls[${index}] is not an http(s) URL without credentials.`
-        : args.tabId !== undefined ? "The tab URL is unavailable. Supply its explicit http(s) URL without credentials." : "url must be an http(s) URL without credentials.");
+        : args.tabId !== undefined ? `${tab ? "The tab URL is unavailable: the browser shows URLs only of approved sites and of tabs an agent opened."
+          : "The tab is closed."} Supply its explicit http(s) URL without credentials.` : "url must be an http(s) URL without credentials.");
     if (!origins.includes(origin))
       origins.push(origin);
   }

@@ -7,9 +7,10 @@ export const maxRequestBytes = 36 * 1024 * 1024;
 export const maxResponseBytes = 36 * 1024 * 1024;
 // The browser caps a native message at 1 MiB, so file data travels in chunks of whole base64 groups.
 export const fileChunkChars = 800_000;
+export const maxCallTimeoutMs = 740_000;
 export const pipePrefix = "browser-agent-";
 
-export type ToolInfo = { id: string; section: string; group: string; title: string; hosts: string[]; sensitive: boolean; enabled: boolean };
+export type ToolInfo = { id: string; section: string; group: string; title: string; hosts: string[]; sensitive: boolean; enabled: boolean; maxTimeoutSeconds?: number };
 export type ProfileInfo = { instanceId: string; label: string | null; agentAccess: boolean; extensionVersion: string; protocolVersion: number; tools: ToolInfo[] };
 export type HelloMessage = { type: "hello"; profile: ProfileInfo };
 export type ReadyMessage = { type: "ready"; pipe: string } | { type: "refused"; code: "protocol_mismatch" | "pipe_busy"; message: string };
@@ -19,7 +20,7 @@ export type FileChunkMessage = { type: "fileChunk"; id: string; index: number; n
 // A file body a sensitive tool returns to the CLI's --out path, chunked across native messaging.
 export type ResponseFile = { data: string };
 export type ResponseChunkMessage = { type: "responseChunk"; id: string; index: number; data: string };
-export type PipeRequest = { protocolVersion: number } & ({ op: "describe" } | { op: "call"; tool: string; caller: string; args?: unknown; files?: ToolFile[] });
+export type PipeRequest = { protocolVersion: number } & ({ op: "describe" } | { op: "call"; tool: string; caller: string; args?: unknown; files?: ToolFile[]; timeoutMs?: number });
 export type ErrorCode = "access_off" | "tool_unknown" | "tool_denied" | "permission_missing" | "not_signed_in"
   | "protocol_mismatch" | "extension_disconnected" | "extension_timeout" | "extension_error"
   | "profile_not_found" | "profile_ambiguous" | "no_profiles" | "output_required"
@@ -44,7 +45,8 @@ export function isProfile(value: unknown): value is ProfileInfo
     && Array.isArray(value.tools) && value.tools.every(tool => isRecord(tool)
       && [tool.id, tool.section, tool.group, tool.title].every(v => typeof v === "string")
       && Array.isArray(tool.hosts) && tool.hosts.every(v => typeof v === "string")
-      && typeof tool.sensitive === "boolean" && typeof tool.enabled === "boolean");
+      && typeof tool.sensitive === "boolean" && typeof tool.enabled === "boolean"
+      && (tool.maxTimeoutSeconds === undefined || Number.isInteger(tool.maxTimeoutSeconds) && (tool.maxTimeoutSeconds as number) >= 1 && (tool.maxTimeoutSeconds as number) <= 740));
 }
 
 export function isRequest(value: unknown): value is PipeRequest
@@ -56,7 +58,8 @@ export function isRequest(value: unknown): value is PipeRequest
   else if (value.op === "call")
     return typeof value.tool === "string" && value.tool.length > 0 && value.tool.length <= 128
       && typeof value.caller === "string" && value.caller.length > 0 && value.caller.length <= 128
-      && (value.files === undefined || Array.isArray(value.files) && value.files.length <= 20 && value.files.every(isToolFile));
+      && (value.files === undefined || Array.isArray(value.files) && value.files.length <= 20 && value.files.every(isToolFile))
+      && (value.timeoutMs === undefined || Number.isInteger(value.timeoutMs) && (value.timeoutMs as number) >= 1_000 && (value.timeoutMs as number) <= maxCallTimeoutMs);
   else return false;
 }
 

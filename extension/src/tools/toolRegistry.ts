@@ -10,6 +10,14 @@ import { gmailAttachments } from "./appdata/gmail/gmailAttachments.ts";
 import { gmailDraft } from "./appdata/gmail/gmailDraft.ts";
 import { gmailReply } from "./appdata/gmail/gmailReply.ts";
 import { gmailSearch } from "./appdata/gmail/gmailSearch.ts";
+import { gmailLabels } from "./appdata/gmail/gmailLabels.ts";
+import { gmailLabelThreads } from "./appdata/gmail/gmailLabelThreads.ts";
+import { gmailFilters } from "./appdata/gmail/gmailFilters.ts";
+import { gmailCreateFilter } from "./appdata/gmail/gmailCreateFilter.ts";
+import { gmailUpdateFilter } from "./appdata/gmail/gmailUpdateFilter.ts";
+import { gmailDeleteFilter } from "./appdata/gmail/gmailDeleteFilter.ts";
+import { gmailUnsubscribeInfo } from "./appdata/gmail/gmailUnsubscribeInfo.ts";
+import { gmailUnsubscribe } from "./appdata/gmail/gmailUnsubscribe.ts";
 import { tabsOpen } from "./browser/tabs/tabsOpen.ts";
 import { tabsClose } from "./browser/tabs/tabsClose.ts";
 import { extensionReload } from "./browser/extension/extensionReload.ts";
@@ -30,6 +38,6 @@ export const groups: ToolGroup[] = [{ section: "appdata", id: "slack", title: "S
       { id: "download", title: "Allow file downloads from approved sites", tools: [pageDownload.id],
         note: "Only from the approved sites above, into the agent's output file (up to 25 MB), without opening the browser's Save dialog." }] },
   { section: "debug", id: "console", title: "Debug", panel: "debugAccess", permissionNote: "Only while a time-limited approval above is active." }];
-export const tools: BrowserTool[] = [slackCookies, slackApi, outlookMail, outlookDraft, outlookReply, outlookAttachment, gmailSearch, gmailThread, gmailAttachments, gmailDraft, gmailReply, tabsOpen, tabsClose, extensionReload, googleMeet, zoom, teams, ...pageTools, ...trustedPageTools, pageDownload, ...debugTools];
+export const tools: BrowserTool[] = [slackCookies, slackApi, outlookMail, outlookDraft, outlookReply, outlookAttachment, gmailSearch, gmailLabels, gmailLabelThreads, gmailFilters, gmailCreateFilter, gmailUpdateFilter, gmailDeleteFilter, gmailUnsubscribeInfo, gmailUnsubscribe, gmailThread, gmailAttachments, gmailDraft, gmailReply, tabsOpen, tabsClose, extensionReload, googleMeet, zoom, teams, ...pageTools, ...trustedPageTools, pageDownload, ...debugTools];
 // Polled every second while the popup or the settings page is open.
 export const statusSources: (() => Promise<LiveStatus>)[] = [pageStatus];

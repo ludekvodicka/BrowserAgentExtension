@@ -64,7 +64,7 @@ it("opens the reply in the open conversation's tab with the body and files", asy
   expect(await gmailReply.run({ body: "Dobrý den,\nposílám.", replyAll: true }, files)).toEqual({ ok: true, value: { account: "a@example.com", tabId: 3,
     threadId: "thread-f:42", replyAll: true, bodyLength: 19, bodyVerified: true, attached: [{ name: "smlouva.pdf", shown: true }] } });
   const compose = s.executeScript.mock.calls.map(([injection]) => injection).find(injection => injection.world !== "MAIN");
-  expect(compose).toMatchObject({ target: { tabId: 3 }, args: [request("replyAll", "Dobrý den,\nposílám.", null, false, files)] });
+  expect(compose).toMatchObject({ target: { tabId: 3 }, args: [request("replyAll", "Dobrý den,\nposílám.", null, false, [{ ...files[0], type: "application/pdf" }])] });
   expect(s.create).not.toHaveBeenCalled();
 });
 

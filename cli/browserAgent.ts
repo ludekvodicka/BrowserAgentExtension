@@ -1,7 +1,7 @@
 import { readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, extname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { isRecord, maxFileBytes, protocolVersion } from "../shared/protocol.ts";
+import { isRecord, maxCallTimeoutMs, maxFileBytes, protocolVersion } from "../shared/protocol.ts";
 import type { ProfileInfo, ToolFile } from "../shared/protocol.ts";
 import { discoverProfiles, requestPipe } from "./pipeClient.ts";
 import type { ConnectedProfile } from "./pipeClient.ts";
@@ -10,14 +10,14 @@ import { registerHost, registrationPresent, registrationTargets } from "./regist
 
 const usage = "browser-agent register | list | tabs [--url <text>] [--caller <name>]"
   + " | wait-access <profile> (--url <url> | --debug <reason>) [--timeout <seconds>] [--caller <name>]"
-  + " | call <profile> <tool> [--args <json-object> | --args - | --args-file <path>] [--file <path>]... [--out <file>] [--caller <name>]";
+  + " | call <profile> <tool> [--args <json-object> | --args - | --args-file <path>] [--file <path>]... [--out <file>] [--timeout <seconds>] [--caller <name>]";
 const summarizeProfile = (profile: ProfileInfo) => ({ instanceId: profile.instanceId, label: profile.label, extensionVersion: profile.extensionVersion });
 const imageExtensions: Record<string, "image/jpeg" | "image/png"> = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png" };
 // Each poll is one request log entry in the profile, which keeps the last 200.
 const accessPollMs = 5000;
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-type CallOptions = { out?: string; args?: Record<string, unknown>; caller: string; filePaths: string[] };
+type CallOptions = { out?: string; args?: Record<string, unknown>; caller: string; filePaths: string[]; timeoutSeconds?: number };
 type CliResult = { exitCode: number; output: unknown };
 type Flags = Map<string, string[]>;
 type Command = { kind: "register" } | { kind: "list" } | { kind: "tabs"; url?: string; caller: string }
@@ -87,10 +87,18 @@ function argsFrom(flags: Flags): { args?: Record<string, unknown> } | CliResult
 
 function parseCall(selector: string | undefined, toolId: string | undefined, options: string[]): Command | CliResult
 {
-  const flags = readFlags(options, ["--args", "--args-file", "--file", "--out", "--caller"]);
+  const flags = readFlags(options, ["--args", "--args-file", "--file", "--out", "--timeout", "--caller"]);
   const caller = flags && callerFrom(flags);
   if (!selector || !toolId || !flags || !caller || toolId.length > 128)
     return usageError();
+  const timeoutRaw = flagValue(flags, "--timeout");
+  let timeoutSeconds: number | undefined;
+  if (timeoutRaw !== undefined)
+  {
+    if (!/^\d{1,3}$/.test(timeoutRaw) || Number(timeoutRaw) < 1 || Number(timeoutRaw) > 600)
+      return usageError("--timeout takes whole seconds from 1 to 600.");
+    timeoutSeconds = Number(timeoutRaw);
+  }
   const parsedArgs = argsFrom(flags);
   if ("exitCode" in parsedArgs)
     return parsedArgs;
@@ -114,7 +122,7 @@ function parseCall(selector: string | undefined, toolId: string | undefined, opt
     return usageError(`Cannot read --file ${unreadable.join(", ")}.`);
   if (sizes.reduce((sum: number, size) => sum + size!, 0) > maxFileBytes)
     return usageError("The files of one call may have at most 25 MB together.");
-  return { kind: "call", selector, toolId, out: flagValue(flags, "--out"), args: parsedArgs.args, caller, filePaths };
+  return { kind: "call", selector, toolId, out: flagValue(flags, "--out"), args: parsedArgs.args, caller, filePaths, timeoutSeconds };
 }
 
 function parseWaitAccess(selector: string | undefined, options: string[]): Command | CliResult
@@ -236,7 +244,7 @@ export function collectTabs(profiles: readonly ConnectedProfile[], url: string |
 
 async function callTool(selected: ConnectedProfile, command: Extract<Command, { kind: "call" }>): Promise<CliResult>
 {
-  const { out, args, caller, filePaths, toolId } = command;
+  const { out, args, caller, filePaths, toolId, timeoutSeconds } = command;
   const { profile, pipe } = selected;
   const tool = profile.tools.find(item => item.id === toolId);
   if (!tool)
@@ -244,7 +252,13 @@ async function callTool(selected: ConnectedProfile, command: Extract<Command, { 
   if (tool.sensitive && !out)
     return { exitCode: 3, output: { ok: false, code: "output_required", message: `${profile.label || profile.instanceId}: ${tool.title} requires --out <file>. Its value cannot be printed.` } };
   const files: ToolFile[] = filePaths.map(path => ({ name: basename(path), data: readFileSync(path).toString("base64") }));
-  const response = await requestPipe(pipe, { op: "call", protocolVersion, tool: toolId, caller, ...(args ? { args } : {}), ...(files.length ? { files } : {}) });
+  const timeoutMs = timeoutSeconds !== undefined
+    ? Math.min(maxCallTimeoutMs, timeoutSeconds * 1000 + 20_000)
+    : tool.maxTimeoutSeconds !== undefined
+      ? Math.min(maxCallTimeoutMs, tool.maxTimeoutSeconds * 1000)
+      : undefined;
+  const response = await requestPipe(pipe, { op: "call", protocolVersion, tool: toolId, caller, ...(args ? { args } : {}),
+    ...(files.length ? { files } : {}), ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
   if (!response.ok)
     return { exitCode: 3, output: { ...response, ...(response.profile ? { profile: summarizeProfile(response.profile) } : {}) } };
   if (!out && (response.file !== undefined || response.profile.tools.find(item => item.id === toolId)?.sensitive !== false))

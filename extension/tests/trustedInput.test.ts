@@ -597,7 +597,8 @@ it("uploads the --file files into the file input that a trusted click opens, wit
     ["Page.setInterceptFileChooserDialog", undefined, false], ["Page.setInterceptFileChooserDialog", "S1", false]]);
   expect(steps.find(item => item.method === "Page.createIsolatedWorld")!.params).toMatchObject({ frameId: "F0" });
   expect(steps.find(item => item.method === "DOM.resolveNode")!.params).toEqual({ backendNodeId: 42, executionContextId: 5 });
-  expect(steps.find(item => item.method === "Runtime.callFunctionOn")!.params).toMatchObject({ objectId: "O1", arguments: [{ value: files }], returnByValue: true });
+  expect(steps.find(item => item.method === "Runtime.callFunctionOn")!.params).toMatchObject({ objectId: "O1", returnByValue: true,
+    arguments: [{ value: [{ ...files[0], type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }, { ...files[1], type: "application/pdf" }] }] });
   expect(JSON.stringify(await log.read())).not.toContain(files[0].data);
 });
 

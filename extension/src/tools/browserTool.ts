@@ -5,7 +5,7 @@ export type ToolResult = { ok: true; value: unknown; file?: ResponseFile }
     | "locator_not_found" | "locator_ambiguous" | "stale_ref" | "element_not_actionable" | "tab_busy" | "wait_timeout"; message: string };
 
 export type ToolFailure = Extract<ToolResult, { ok: false }>;
-export type ToolContext = { caller: string };
+export type ToolContext = { caller: string; timeoutMs?: number };
 
 // A script the tool needs in its site's main world from document_start, registered only while the tool is enabled and permitted.
 export type PageScript = { id: string; file: string; matches: string[] };
@@ -21,6 +21,8 @@ export interface BrowserTool {
   readonly pageScripts?: PageScript[];
   // Only such a tool receives the files a caller passes with --file; the dispatcher refuses them for any other.
   readonly acceptsFiles?: boolean;
+  // Upper request timeout in seconds for tools that may wait for user interaction (e.g. confirm: "user").
+  readonly maxTimeoutSeconds?: number;
   checkAccess?(args: unknown): Promise<ToolFailure | void>;
   run(args: unknown, files?: ToolFile[], context?: ToolContext): Promise<ToolResult>;
 }

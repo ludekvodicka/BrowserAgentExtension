@@ -59,6 +59,13 @@ Reasons:
   again on every pending call; for debug access it calls `debug.requestAccess`, which creates a request
   only when none is open. It ends with `access_not_granted` (CLI only) on a final status other than
   approved, and `wait_timeout` while still pending.
+- **Request timeouts (`timeoutMs`, `maxTimeoutSeconds`, `--timeout`):** the host defaults to 30 seconds
+  per `call` (CLI socket 32 seconds). A `call` request may carry an optional integer `timeoutMs` (1,000
+  to 740,000 ms, validated in `shared/protocol.ts` and `host/src/protocol.rs`), honored by the host and
+  extended by 5 seconds in `cli/pipeClient.ts`. A `BrowserTool` that may wait for user interaction
+  declares an optional `maxTimeoutSeconds` (1 to 740, exposed in `ToolInfo`), which `browser-agent call`
+  applies automatically unless the caller passes `--timeout <seconds>` (1 to 600). The dispatcher passes
+  `timeoutMs` in `ToolContext` without branching on tool identities.
 - **Files:** `--file <path>` (up to 20, at most 25 MB together, Gmail's attachment limit) puts each
   file's name and base64 content into the pipe request, which may then reach 36 MiB. The browser
   takes at most 1 MiB per message from the host, so the host sends each file as ordered `fileChunk`
@@ -188,7 +195,8 @@ Reasons:
   display language), waits for the new message body, and types the text with
   `execCommand("insertText")` and `insertLineBreak`. For files it presses the compose window's attach
   button (`div[command="Files"]`), which makes Gmail create its file input, sets the files on that
-  input through a `DataTransfer` and fires `change`; the file chooser itself cannot open without a
+  input through a `DataTransfer` (each file with the MIME type of its extension, as in `page.input`
+  `upload`) and fires `change`; the file chooser itself cannot open without a
   user gesture and is not needed. It reports each file as `shown` when its name appears in the
   compose window within 6 seconds. Gmail uploads the files and saves the draft itself.
   Decision: the user chose page scripting over the Gmail API (OAuth client and token outside the
@@ -245,7 +253,9 @@ Reasons:
 | Page script registration | `extension/src/pageScripts.ts` |
 | Outlook tools, hook and page request | `extension/src/tools/appdata/outlook/` ([outlook-tools.md](./outlook-tools.md)) |
 | Gmail tab selection, tab reading and print-view parsing | `extension/src/tools/appdata/gmail/gmailTabs.ts`, `gmailThread.ts`, `gmailTabPage.ts`, `gmailThreadPage.ts` |
-| Gmail search in a named tab | `extension/src/tools/appdata/gmail/gmailSearch.ts`, `gmailSearchPage.ts` |
+| Gmail search, labels and label changes | `extension/src/tools/appdata/gmail/gmailSearch.ts`, `gmailLabels.ts`, `gmailLabelThreads.ts`, `gmailSync.ts`, `gmailSyncPage.ts` |
+| Gmail unsubscribe information and one-click unsubscribe | `extension/src/tools/appdata/gmail/gmailUnsubscribeInfo.ts`, `gmailUnsubscribe.ts`, `gmailUnsubscribeFormat.ts`, `gmailRawPage.ts` ([gmail-tools.md](./gmail-tools.md)) |
+| Gmail filters (list, create, update, delete) | `extension/src/tools/appdata/gmail/gmailFilters.ts`, `gmailCreateFilter.ts`, `gmailUpdateFilter.ts`, `gmailDeleteFilter.ts`, `gmailFilterFormat.ts`, `gmailFilterDialog.ts`, `gmailFilterDialogPage.ts`, `gmailFilterWatchPage.ts` ([gmail-tools.md](./gmail-tools.md)) |
 | Gmail attachment fetch into `--out` | `extension/src/tools/appdata/gmail/gmailAttachments.ts`, `extension/src/tools/page/pageDownloadPage.ts` |
 | Gmail draft (compose link) | `extension/src/tools/appdata/gmail/gmailDraft.ts` |
 | Gmail reply, compose filling and attaching | `extension/src/tools/appdata/gmail/gmailReply.ts`, `gmailComposePage.ts`, `fillCompose` in `gmailTabs.ts` |
@@ -322,7 +332,11 @@ changed URL, replacement document, detached element or evicted generation refuse
 Closed tabs release background snapshot state. A fallback locator is a CSS `selector`, a `role` with
 an exact `name`, a `role` with a `query`, or a `query` alone, always as top-level arguments:
 `locatorFrom` (shared by `page.act`, `page.read` and `page.input`) refuses a nested `locator`
-object by name. A `query` is a case-insensitive part of the accessible name, value or placeholder of
+object by name. Snapshot entries and locators compute the accessible name with one function: a
+`label` or `aria-labelledby` element that wraps its own field gives its text without the field's
+text, because React writes a textarea's typed value into its text content (`defaultValue`), and
+the name of Facebook's description field then changed from `Popis` to `Popis <typed text>`
+after typing. A `query` is a case-insensitive part of the accessible name, value or placeholder of
 an element with a role; because a container's name holds the text of everything inside it, a query
 keeps only the innermost matches (a tree item, not its tree). Every fallback locator must match
 exactly one visible element, except in `page.read`: `nth` (counted from 0) picks one match and
@@ -375,7 +389,15 @@ with `active:false` and the page as `openerTabId`. It is part of `page.act` and 
 user cannot press yet is a valid answer to "where is it".
 
 Site requests live in per-profile local storage as one record per exact origin with caller,
-request ID, timestamps and status. `page.requestAccess` and `page.accessStatus` take `urls` (up to
+request ID, timestamps and status. Chrome gives a tab's URL only for an origin with host permission,
+so after a redirect to another origin (`deti.bazos.cz` to `www.bazos.cz`) the URL of the agent's own
+tab is hidden. For a tab in `agentTabs` (opened by `browser.tabs.open`, a `newTab` click or a Gmail
+tool), `agentTabs.url` reads it from `chrome.debugger.getTargets()`, which the `debugger` permission
+allows without attaching: `page.requestAccess` and `page.accessStatus` with `tabId` then use its
+current origin, and page tools refuse with "no grant for <origin>". A tab the user opened gets no
+such lookup, so its URL stays hidden until its site is approved. Decision: the `tabs` or
+`webNavigation` permission would also expose the URLs, but adds an install warning and a URL source
+for every tab. `page.requestAccess` and `page.accessStatus` take `urls` (up to
 10) instead of one `url` or `tabId` and answer `{sites}`; `SiteAccess.requestMany` writes the whole
 batch in one change, so the 100-site cap covers it at once, and its new or still pending requests
 share a `group` ID. The popup shows a group as one row whose **Approve all N** requests every host

@@ -13,7 +13,7 @@ export function requestPipe(pipe: string, request: PipeRequest): Promise<PipeRes
   if (request.op === "describe")
     timeout = 3000;
   else if (request.op === "call")
-    timeout = 32000;
+    timeout = request.timeoutMs !== undefined ? request.timeoutMs + 5_000 : 32_000;
   else throw new Error("Unknown pipe operation.");
   return new Promise(resolve =>
   {

@@ -103,12 +103,18 @@ export function pageDocument(command: PageCommand): PageDocumentResult
       return "link";
     return element.hasAttribute("tabindex") ? "generic" : "";
   }
+  // A label that wraps its field holds the field's text too (React writes a textarea's value into its text), so the
+  // field is left out: otherwise the name would change as the user types.
+  function labelText(label: Element, field: Element): string
+  {
+    return [...label.childNodes].map(node => node === field ? "" : node instanceof Element ? labelText(node, field) : node.textContent ?? "").join("");
+  }
   function name(element: Element): string
   {
     const ids = element.getAttribute("aria-labelledby")?.trim().split(/\s+/);
-    const labelled = ids?.map(id => (element.getRootNode() as Document | ShadowRoot).getElementById(id)?.textContent ?? "").join(" ");
+    const labelled = ids?.map(id => { const label = (element.getRootNode() as Document | ShadowRoot).getElementById(id); return label ? labelText(label, element) : ""; }).join(" ");
     const labels = "labels" in element ? (element as HTMLInputElement).labels : null;
-    return normalize(labelled || element.getAttribute("aria-label") || (labels?.length ? [...labels].map(label => label.textContent).join(" ") : "")
+    return normalize(labelled || element.getAttribute("aria-label") || (labels?.length ? [...labels].map(label => labelText(label, element)).join(" ") : "")
       || element.getAttribute("alt") || (element instanceof HTMLInputElement && ["button", "submit", "reset"].includes(element.type) ? element.value : "")
       || (role(element) === "textbox" ? "" : element.textContent) || element.getAttribute("title") || element.getAttribute("placeholder") || "").slice(0, 300);
   }

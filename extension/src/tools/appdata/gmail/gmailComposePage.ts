@@ -1,5 +1,7 @@
+import type { TypedFile } from "../../fileTypes.ts";
+
 // typeBody false: the compose page already holds body (appdata.gmail.draft fills it through the URL), so it is only read back.
-export type GmailComposeRequest = { reply: "reply" | "replyAll" | null; body: string | null; typeBody: boolean; files: { name: string; data: string }[];
+export type GmailComposeRequest = { reply: "reply" | "replyAll" | null; body: string | null; typeBody: boolean; files: TypedFile[];
   from: string | null; replaceDraft: boolean };
 // bodyVerified: null without a body, else whether the compose window's text starts with it.
 export type GmailComposeResult = { kind: "filled"; attached: { name: string; shown: boolean }[]; discarded: number; bodyVerified: boolean | null }
@@ -130,7 +132,7 @@ export async function gmailComposePage({ reply, body, typeBody, files, from, rep
       const bytes = new Uint8Array(binary.length);
       for (let i = 0; i < binary.length; i++)
         bytes[i] = binary.charCodeAt(i);
-      transfer.items.add(new File([bytes], file.name));
+      transfer.items.add(new File([bytes], file.name, { type: file.type }));
     }
     input.files = transfer.files;
     input.dispatchEvent(new Event("change", { bubbles: true }));

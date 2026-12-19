@@ -1,8 +1,9 @@
 # Browser Agent
 
 Browser Agent lets a coding agent such as Claude Code or Codex do small, clearly limited jobs in the
-browser you already use: read a Slack thread, read your Outlook mail, prepare a Gmail draft, work on
-an approved website, or tell another app which meeting tabs are open.
+browser you already use: read a Slack thread, read your Outlook mail, sort Gmail with labels and
+filters, prepare a Gmail or Outlook draft, fill in a form and upload files on an approved website, or
+tell another app which meeting tabs are open.
 
 It works inside your own signed-in Brave or Chrome profiles. Every profile decides for itself what
 the agent may use, and everything is off until you turn it on. Page control can fill a reply or a form;
@@ -22,7 +23,15 @@ the agent must leave the final Send or Submit to you.
 | Outlook | Create a draft | A new message in Outlook's Drafts folder with To, Cc, Bcc, subject, plain text and attached files. You send it |
 | Outlook | Draft a reply | Outlook's own reply or reply-all draft to a message, with the text above the quote and attached files. You send it |
 | Outlook | Save an attachment | One attachment of a message, written only into a file the agent names, without the browser's Save dialog |
-| Gmail | Search conversations | The conversations a Gmail search finds, shown in a Gmail tab the agent names: thread ID, subject, senders, date, read-only |
+| Gmail | Search conversations | The conversations a Gmail search finds, page by page (up to 100 per page): thread ID, subject, senders with their addresses, date, labels, read-only |
+| Gmail | List labels | Your labels by full nested name, with their Gmail IDs, read-only |
+| Gmail | Label conversations | Adds and removes labels of up to 100 conversations at once, archives (removes Inbox), moves back to Inbox, marks read or unread, and reports spam or not spam for the conversations you name. Never trashes or deletes |
+| Gmail | Unsubscribe information | How to leave a sender's mailing list: the List-Unsubscribe addresses and links, whether the sender offers a signed one-click unsubscribe, and the unsubscribe links in the mail, read-only |
+| Gmail | Unsubscribe by one click | Sends the sender's signed one-click unsubscribe request (RFC 8058) for one conversation you name, without cookies; refuses when the sender offers none |
+| Gmail | List filters | Every filter with its criteria and actions, the label by full name, fetch time and optional fresh-tab read; marks filters that archive mail without a label, read-only |
+| Gmail | Create a filter | A filter that labels with an existing label, skips the Inbox, marks read, stars, never sends to Spam or never marks important, optionally also for the mail that matches now; falls back to Gmail's own filter dialog on HTTP 403 and supports user-confirm mode (`confirm: "user"`, `"prepare"` + `"wait"`). Never deletes, forwards or creates labels |
+| Gmail | Update a filter | Edits criteria or actions of one existing filter by id through Gmail's own filter dialog, with optional user-confirm mode (`confirm: "user"`, `"prepare"` + `"wait"`). Refuses filters that delete, forward, set a category, mark always important or carry unknown actions; never deletes, forwards or creates labels |
+| Gmail | Delete a filter | Deletes one filter and returns its definition; changes no mail |
 | Gmail | Read the open conversation | The text of the Gmail conversation open in a tab, or of one conversation the search found, read-only |
 | Gmail | Save an attachment | One attachment of that conversation, written only into a file the agent names, without the browser's Save dialog |
 | Gmail | Open a new draft | A compose window filled with To, Cc, Bcc, subject, plain text and attached files. You send it |
@@ -34,7 +43,7 @@ the agent must leave the final Send or Submit to you.
 | Page control | Request site access and check its status | A request you approve or deny in the extension, with the exact website address and caller |
 | Page control | List, inspect, read, wait and operate approved pages | Page text, buttons and fields; waits, clicks, typing and choices on sites you approved. You press the final send |
 | Page control | Screenshot | The visible active tab, written only to the agent's output file after you click the extension icon on that tab |
-| Page control | Real mouse, keyboard and screenshots (own switch) | Clicks, typing and key shortcuts that sites accept only from a person, and a screenshot without your click, on approved sites, through the browser's debugger |
+| Page control | Real mouse, keyboard and screenshots (own switch) | Clicks, typing and key shortcuts that sites accept only from a person, local files put into a page's upload control without a file dialog, and a screenshot without your click, on approved sites, through the browser's debugger |
 | Page control | Download a file (own switch) | A file fetched from an approved site using your tab's session, written only into the agent's `--out` file (up to 25 MB) without opening a Save dialog |
 | Debug | Time-limited debug access | After you approve a stated reason for 10 minutes or 1 hour, calls to the extension's own browser APIs (tabs, windows, permissions) or JavaScript in a tab (file only), to find out why a tool sees nothing |
 
@@ -49,7 +58,9 @@ notice a browser meeting and show its recording prompt.
   permission, so the browser enforces the limit too.
 - **One master switch.** Turning Agent access off refuses every request at once and keeps your tool choices.
 - **Final sending is your job.** Gmail tools only fill drafts; a reply to one sender is typed only
-  after Gmail shows that sender among the reply's recipients. On page control sites the agent may
+  after Gmail shows that sender among the reply's recipients. The Gmail label tool moves mail between
+  labels and the Inbox and reports spam only for mail you name, but never trashes or deletes: deleting stays with you. A filter
+  the agent creates never deletes or forwards mail. On page control sites the agent may
   press buttons that open, close or switch things, but it leaves the button that sends, posts or
   saves your data to you. That is the agent's rule, not a technical lock: a website can also autosave
   when fields change, so approve sites only for work you intend.
@@ -142,6 +153,10 @@ view and draws an orange frame around it with a short label. The agent does not 
   editors such as Word Online, place the caret, type, use shortcuts such as Ctrl+Shift+E, and take
   screenshots without your click. The browser shows a "debugging this browser" bar while the agent
   works; **Cancel** on that bar stops it.
+- **Upload files** with the same switch: the agent clicks the page's upload control and puts local
+  files into it without showing you a file dialog, for example photos for a classified ad or an
+  attachment in Outlook Web. Each file carries the type of its extension (`image/jpeg` for `.jpg`),
+  so sites that accept only images take them. Publishing the result stays with you.
 
 It cannot work on a site you have not approved, on browser pages such as `chrome://`, inside
 closed web components or canvas drawings. Without the second switch it also cannot work on sites
@@ -168,7 +183,7 @@ access must be on. The switches include these tools:
 | Wait for text or an element | Wait until expected text or a control appears or disappears on an approved page |
 | Prepare work on the page | Click, type, choose options, tick boxes, press keys, scroll and frame an element to show it to you |
 | Capture the visible page | Save a screenshot of the visible tab into a file, after you click the extension icon on that tab |
-| Trusted mouse and keyboard input (second switch) | Click, hover, type, fill, press keys and shortcuts, scroll with the wheel, as a person does |
+| Trusted mouse and keyboard input (second switch) | Click, hover, type, fill, press keys and shortcuts, scroll with the wheel, as a person does, and put local files into an upload control |
 | Capture the page without a click (second switch) | Save a screenshot of an approved tab into a file at any time |
 | Download a file from an approved site (third switch) | Fetch a same-origin file from an approved tab into `--out` (up to 25 MB) without opening a Save dialog |
 
@@ -186,6 +201,10 @@ sites refuse to scripts: open popups and file choosers, paste, download. Design:
   address in the settings page and click **+ Add**.
 - **An approval is exact:** `https://support.example.com` does not cover `https://example.com` or
   another subdomain. A frame from another site inside the page needs its own approval.
+- **A tab the agent opened** can be requested by its tab number. When the site redirects that tab
+  to another address (`deti.bazos.cz` to `www.bazos.cz`), the extension tells the agent the new
+  site, so the request names it exactly. For a tab you opened, the agent must know the address: the
+  extension shows it nothing about your tabs on sites you have not approved.
 - **Remove** beside a site in the settings page ends the agent's access to that site at once. Denied
   and expired requests stay in the same table, each with its own **Remove**. Up to 100 sites fit.
 
@@ -202,7 +221,9 @@ instructions to the agent. The request log stores only time, tool, caller and ou
 includes everything visible in the tab, including embedded frames, and only goes to `--out`.
 For screenshots, select the tab and click the extension icon first. The temporary `activeTab` grant
 ends when that tab navigates to another origin or closes. No all-sites grant is used; only the trusted
-tools of the second switch attach the debugger, and only to a tab on an approved site.
+tools of the second switch attach the debugger, and only to a tab on an approved site. To name the
+current site of a tab the agent opened itself, the extension reads the debugger's list of tabs
+without attaching; it does this for no other tab.
 
 ### Page control from the command line
 
@@ -328,6 +349,9 @@ profile header (`instanceId`, `label`, `extensionVersion`) with the result.
   from stdin, for text with line breaks or diacritics.
 - `--file <path>`, repeatable, passes local files to a tool that accepts them (the Gmail draft and
   reply tools, and `page.input` with `upload`), at most 25 MB together.
+- `--timeout <seconds>` (1 to 600) extends the request timeout of a `call`; tools that support user
+  confirmation (`appdata.gmail.createFilter`, `appdata.gmail.updateFilter`) advertise their upper
+  timeout automatically.
 - `tabs` lists the page tabs of every connected profile, optionally only those whose URL contains
   `--url`. `wait-access` waits, with a bounded `--timeout`, until you approve a site (`--url`) or
   debug access (`--debug <reason>`).

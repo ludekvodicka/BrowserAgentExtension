@@ -100,7 +100,8 @@ idle session detaches. The popup shows the same state in its facts.
      `mode: "selectSingle"` with several files refuses before the files are set.
   4. `Page.createIsolatedWorld` in the event's `frameId`, `DOM.resolveNode` of its `backendNodeId`
      in that world, and `Runtime.callFunctionOn` of `setInputFiles`, all on the session that sent
-     the event: the function builds `File` objects from base64 into a `DataTransfer`, assigns
+     the event: the function builds `File` objects from base64 into a `DataTransfer`, each with the
+     MIME type `mimeTypeOf` (`extension/src/tools/fileTypes.ts`) gives its file extension, assigns
      `input.files`, fires `input` (bubbling, composed) and `change` (bubbling), and returns the
      names the input holds, which the value carries as `files` (`status: "uploaded"`).
   5. Interception is turned off again on every session, also after a refusal.
@@ -187,6 +188,7 @@ idle session detaches. The popup shows the same state in its facts.
 | Key combinations and typing steps as CDP events | `extension/src/tools/page/trustedInput.ts` |
 | Debugger session per tab, refusals, event waits (`nextEvent`) | `extension/src/tools/page/debuggerSessions.ts` |
 | File upload (`performUpload`, `setInputFiles`) | `extension/src/tools/page/trustedTools.ts` |
+| MIME type of a passed file (`mimeTypeOf`, `typedFiles`) | `extension/src/tools/fileTypes.ts` |
 | Element point, hit test, focus and pointer check (`locate`, `verify`) | `extension/src/tools/page/pageDocument.ts` |
 | Frame offsets across origins | `extension/src/tools/page/frameOffsetPage.ts` |
 | Shared tab, ref and frame resolution | `tabFor`, `frameTarget` in `extension/src/tools/page/pageTools.ts` |
@@ -211,8 +213,11 @@ idle session detaches. The popup shows the same state in its facts.
 - **A point click presses whatever element is at the point.** The value names that element; the
   agent reads it before the next step. The pointer check still refuses when the pointer lands on
   another element than the one at the point.
-- **Uploaded files have no MIME type** (`File.type` is empty), as with the Gmail attachments; the
-  page sees the name and the content. A page that accepts files only by `type` refuses them.
+- **The MIME type comes from the file extension** (`mimeTypeOf`): images, PDF, Office and
+  OpenDocument files, text, archives, audio and video; any other extension, or none, gives
+  `application/octet-stream`. The CLI and the native host pass only name and content, so a file
+  whose extension does not match its content gets the type of its extension. Until 0.15.5 `File.type`
+  was empty, and pages that check it (Bazoš's Dropzone with `accept="image/*"`) refused every file.
 - **Interception covers the targets known at the click.** A frame that attaches during the call,
   or a file chooser opened more than 3 seconds after the click, shows the native dialog to the
   user, who closes it; the call has refused by then.

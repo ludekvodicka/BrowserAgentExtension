@@ -1,7 +1,7 @@
 import type { ToolFailure } from "../../browserTool.ts";
 
 type JsonType = "string" | "number" | "boolean" | "array";
-export type ArgRule = { type: JsonType; expected: string; valid: (value: unknown) => boolean };
+export type ArgRule = { type: JsonType; expected: string; valid: (value: unknown) => boolean; nullable?: boolean };
 export type GmailArgs = Record<string, unknown>;
 
 export const addressPattern = /^[^\s@<>,;"]+@[^\s@<>,;"]+$/;
@@ -35,10 +35,11 @@ export function gmailArgs(args: unknown, rules: Record<string, ArgRule>, usage: 
     const rule = Object.hasOwn(rules, key) ? rules[key] : undefined;
     if (!rule)
       return invalidArgs(`Unknown key "${key.slice(0, 40)}"; this tool takes ${Object.keys(rules).join(", ")}`, usage);
-    if (value !== undefined && !rule.valid(value))
+    if (value !== undefined && !(rule.nullable && value === null) && !rule.valid(value))
     {
       const type = typeOf(value);
-      return invalidArgs(`"${key}" must be ${article(rule.type)}: ${rule.expected}; got ${type === rule.type ? `${article(type)} that does not fit` : article(type)}`, usage);
+      const wanted = `${article(rule.type)}${rule.nullable ? " or null" : ""}`;
+      return invalidArgs(`"${key}" must be ${wanted}: ${rule.expected}; got ${type === rule.type ? `${article(type)} that does not fit` : article(type)}`, usage);
     }
   }
   return args as GmailArgs;

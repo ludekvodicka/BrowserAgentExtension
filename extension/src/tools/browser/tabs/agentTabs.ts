@@ -17,6 +17,15 @@ export const agentTabs = {
   {
     return (await chrome.storage.session.get(key(tabId)))[key(tabId)] === "gmailDraft";
   },
+  // chrome.tabs hides the URL of a tab on a site without host permission, for example after an agent's tab was
+  // redirected to another origin. The debugger target list names it; only a tab an agent opened gets it, so no URL
+  // of a tab the user opened leaves the extension.
+  async url(tabId: number): Promise<string | undefined>
+  {
+    if (!await agentTabs.owns(tabId))
+      return undefined;
+    return (await chrome.debugger.getTargets()).find(target => target.type === "page" && target.tabId === tabId)?.url;
+  },
   async forget(tabId: number): Promise<void>
   {
     await chrome.storage.session.remove(key(tabId));

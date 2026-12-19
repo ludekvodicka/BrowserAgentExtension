@@ -1,160 +1,88 @@
-import { runInThisContext } from "node:vm";
-import { JSDOM } from "jsdom";
 import { afterEach, expect, it, vi } from "vitest";
 import { gmailSearch } from "../src/tools/appdata/gmail/gmailSearch.ts";
-import { gmailSearchPage } from "../src/tools/appdata/gmail/gmailSearchPage.ts";
-import type { GmailSearchPageResult } from "../src/tools/appdata/gmail/gmailSearchPage.ts";
-import type { GmailTabInfo } from "../src/tools/appdata/gmail/gmailTabPage.ts";
+import { gmailSyncPage } from "../src/tools/appdata/gmail/gmailSyncPage.ts";
+import { json, labels, listReply, stateReply, syncFake, tabInfo } from "./gmailSyncFake.ts";
+import type { FakeThread } from "./gmailSyncFake.ts";
 
-afterEach(() =>
-{
-  vi.unstubAllGlobals();
-  vi.useRealTimers();
-});
-const tabInfo: GmailTabInfo = { account: "a@example.com", ik: "ab12", user: "0", threadId: null };
-const found: GmailSearchPageResult = { kind: "results", range: "1–2 z 2", truncated: false, threads: [
-  { threadId: "thread-f:11", subject: "Faktura", from: ["E.ON <e-bill@eon.cz>"], date: "pá 6. 11. 2026 18:06", snippet: "Vyúčtování", unread: false, hasAttachment: true }] };
+afterEach(() => vi.unstubAllGlobals());
 
-function setup(page: GmailSearchPageResult = found, url = "https://mail.google.com/mail/u/0/#inbox")
+const threads: FakeThread[] = [
+  { threadId: "thread-f:11", subject: "Faktura", time: Date.UTC(2026, 10, 6, 17, 6), messages: [
+    { id: "msg-f:11", from: ["e-bill@eon.cz", "E.ON"], labels: ["^all", "^i", "^x_2", "^smartlabel_notification"], attachments: 1 },
+    { id: "msg-f:12", from: ["E-Bill@eon.cz", "E.ON"], labels: ["^all", "^i", "^u"] },
+    { id: "msg-a:r-13", from: ["me@example.com", "Me"], labels: ["^all", "^r"] }] },
+  { threadId: "thread-a:r-14", subject: "Re: Travel", messages: [{ id: "msg-a:r-14", from: ["bob@example.com", "bob@example.com"], labels: ["^all", "^x_3"] }] }];
+
+function setup(total: [number, number] | null = [2, 2])
 {
-  const get = vi.fn((tabId: number) => Promise.resolve({ id: tabId, url, discarded: false }));
-  const executeScript = vi.fn((injection: { world?: string; args?: unknown[] }) => Promise.resolve([{ result: injection.world === "MAIN" ? tabInfo : page }]));
-  vi.stubGlobal("chrome", { tabs: { get }, scripting: { executeScript } });
-  return { get, executeScript };
+  return syncFake(call => call.endpoint === "bv" ? json(listReply(threads, total)) : json(stateReply(labels)));
 }
 
 it.each([[{}], [{ query: "x" }], [{ tabId: 5 }], [{ tabId: 5, query: " " }], [{ tabId: 5, query: "a\nb" }], [{ tabId: 5, query: "x".repeat(501) }],
-  [{ tabId: 5, query: "x", limit: 0 }], [{ tabId: 5, query: "x", limit: 101 }], [{ tabId: 5, query: "x", folder: "inbox" }], [{ tabId: 5, query: "x", account: "nope" }], [[]]])(
+  [{ tabId: 5, query: "x", limit: 0 }], [{ tabId: 5, query: "x", limit: 101 }], [{ tabId: 5, query: "x", page: 0 }], [{ tabId: 5, query: "x", page: 1.5 }],
+  [{ tabId: 5, query: "x", folder: "inbox" }], [{ tabId: 5, query: "x", account: "nope" }], [[]]])(
   "refuses args %j before touching a tab", async args =>
   {
     const s = setup();
     expect(await gmailSearch.run(args)).toMatchObject({ ok: false, code: "tool_args_invalid" });
     expect(s.get).not.toHaveBeenCalled();
+    expect(s.executeScript).not.toHaveBeenCalled();
   });
 
-it("searches in the named tab and returns the conversations with the account and tab", async () =>
+it("lists one page with sender addresses, label names, ISO dates and Gmail's exact total", async () =>
 {
   const s = setup();
-  expect(await gmailSearch.run({ tabId: 5, query: " from:eon.cz faktura ", account: "A@example.com" })).toEqual({ ok: true, value: { account: "a@example.com", tabId: 5,
-    query: "from:eon.cz faktura", range: "1–2 z 2", truncated: false, threads: found.threads } });
-  expect(s.executeScript).toHaveBeenLastCalledWith({ target: { tabId: 5 }, func: gmailSearchPage, args: ["from:eon.cz faktura", 50] });
-  await gmailSearch.run({ tabId: 5, query: "x", limit: 3 });
-  expect(s.executeScript).toHaveBeenLastCalledWith(expect.objectContaining({ args: ["x", 3] }));
+  const result = await gmailSearch.run({ tabId: 5, query: " from:eon.cz faktura ", account: "A@example.com" });
+  expect(result).toMatchObject({ ok: true, value: { account: "a@example.com", tabId: 5, query: "from:eon.cz faktura", page: 1, pageSize: 50, range: "1–2 of 2",
+    total: 2, totalExact: true, hasMore: false, truncated: false } });
+  const rows = (result as { value: { threads: unknown[] } }).value.threads;
+  expect(rows).toEqual([
+    { threadId: "thread-f:11", subject: "Faktura", from: ["E.ON <e-bill@eon.cz>"], fromEmails: ["e-bill@eon.cz"], date: expect.any(String) as unknown,
+      dateIso: "2026-11-06T17:06:00.000Z", snippet: "Snippet text", labels: ["INBOX", "UNREAD", "DRAFT", "CATEGORY_UPDATES", "[2-Skipper]/Errors"], messageCount: 3,
+      unread: true, hasAttachment: true },
+    { threadId: "thread-a:r-14", subject: "Re: Travel", from: ["bob@example.com"], fromEmails: ["bob@example.com"], date: expect.any(String) as unknown,
+      dateIso: expect.any(String) as unknown, snippet: "Snippet text", labels: ["[4-Soukrome]/Travel"], messageCount: 1, unread: false, hasAttachment: false }]);
+  expect(s.calls.map(call => call.endpoint)).toEqual(["s", "bv"]);
+  expect(s.executeScript).toHaveBeenLastCalledWith(expect.objectContaining({ target: { tabId: 5, frameIds: [0] }, world: "MAIN", func: gmailSyncPage }));
+});
+
+it("asks Gmail for the named page and page size and remembers each conversation's messages", async () =>
+{
+  const s = setup([1, 201]);
+  const result = await gmailSearch.run({ account: "a@example.com", query: "in:inbox", limit: 2, page: 3 });
+  const list = JSON.parse(s.calls[1].body) as unknown[][];
+  expect([list[0][1], list[0][3], list[0][9]]).toEqual([2, "in:inbox", 2]);
+  expect(result).toMatchObject({ ok: true, value: { tabId: 5, page: 3, pageSize: 2, range: "5–6 of about 201", total: 201, totalExact: false, hasMore: true, truncated: true } });
+  expect(Object.fromEntries(s.store)).toEqual({ "gmailMessages:a@example.com:thread-f:11": ["msg-f:11", "msg-f:12", "msg-a:r-13"],
+    "gmailMessages:a@example.com:thread-a:r-14": ["msg-a:r-14"] });
+});
+
+it("ends paging at Gmail's exact total", async () =>
+{
+  setup([2, 4]);
+  expect(await gmailSearch.run({ tabId: 5, query: "x", limit: 2, page: 2 })).toMatchObject({ ok: true, value: { range: "3–4 of 4", hasMore: false } });
 });
 
 it("refuses a tab that is not Gmail or of another account before it searches", async () =>
 {
-  let s = setup(found, "https://example.com/");
+  const s = setup();
+  s.get.mockImplementation((tabId: number) => Promise.resolve({ id: tabId, url: "https://example.com/", discarded: false }));
   expect(await gmailSearch.run({ tabId: 5, query: "x" })).toMatchObject({ ok: false, code: "tab_missing" });
-  expect(s.executeScript).not.toHaveBeenCalled();
-  s = setup();
+  const t = setup();
   expect(await gmailSearch.run({ tabId: 5, query: "x", account: "b@gmail.com" })).toMatchObject({ ok: false, code: "tool_args_invalid" });
-  expect(s.executeScript.mock.calls.every(([injection]) => injection.world === "MAIN")).toBe(true);
+  expect(t.calls).toEqual([]);
 });
 
-it("maps a page timeout to tab_not_ready and contains unknown results", async () =>
+it("names the step and Gmail's answer when the list request fails", async () =>
 {
-  setup({ kind: "timeout" });
-  expect(await gmailSearch.run({ tabId: 5, query: "x" })).toMatchObject({ ok: false, code: "tab_not_ready", message: expect.stringContaining("tab 5") as unknown });
-  setup({ kind: "unexpected" } as unknown as GmailSearchPageResult);
-  expect(await gmailSearch.run({ tabId: 5, query: "x" })).toMatchObject({ ok: false, code: "extension_error" });
+  syncFake(call => call.endpoint === "bv" ? { status: 403, text: null, messages: null } : json(stateReply(labels)));
+  expect(await gmailSearch.run({ tabId: 5, query: "x", page: 2 })).toMatchObject({ ok: false, code: "extension_error",
+    message: expect.stringContaining("the step \"list page 2 of the search in tab 5\" failed (Gmail answered HTTP 403 to the search") as unknown });
 });
 
-type Row = { id: string; subject: string; unread?: boolean; attachment?: boolean; senders?: [string, string][] };
-const row = ({ id, subject, unread = false, attachment = false, senders = [["Ann", "ann@example.com"]] }: Row) => `<tr class="zA ${unread ? "zE" : "yO"}">
-<td class="yX"><div class="afn"><span data-thread-id="#${id}">${subject}</span></div><div class="yW">${senders.map(([name, email]) =>
-  `<span class="bA4"><span email="${email}" name="${name}">${name}</span></span>`).join(", ")}</div></td>
-<td class="a4W"><div class="y6"><span class="bog"><span data-thread-id="#${id}">${subject}</span></span></div><span class="y2"><span class="Zt">&nbsp;-&nbsp;</span>Text of ${subject}</span></td>
-<td class="yf">${attachment ? `<img title="Má přílohu">` : "&nbsp;"}</td><td class="xW"><span title="pá 6. 11. 2026 18:06"><span>6. 11.</span></span></td></tr>`;
-const list = (rows: Row[], range: string) => `<div class="list"><div class="Dj">${range}</div><table><tbody>${rows.map(row).join("")}</tbody></table></div>`;
-const inbox = list([{ id: "thread-f:1", subject: "Inbox one" }, { id: "thread-f:2", subject: "Inbox two" }], "1–2 z 2");
-
-// A Gmail page whose hash change hides the shown list and shows the given result list, as Gmail keeps earlier lists hidden.
-function gmail(onSearch: string | null, hash = "#inbox")
-{
-  const dom = new JSDOM(`<div role="main">${inbox}</div>`, { url: `https://mail.google.com/mail/u/0/${hash}` });
-  const window = dom.window;
-  window.Element.prototype.checkVisibility = function (this: Element) { return !this.closest("[hidden]"); };
-  window.addEventListener("hashchange", () =>
-  {
-    if (onSearch === null)
-      return;
-    const main = window.document.querySelector("[role=main]")!;
-    for (const shown of main.querySelectorAll(".list"))
-      shown.setAttribute("hidden", "");
-    main.insertAdjacentHTML("beforeend", onSearch);
-  });
-  const run = (runInThisContext(`((document, location) => (${gmailSearchPage.toString()}))`) as
-    (...args: unknown[]) => typeof gmailSearchPage)(window.document, window.location);
-  return { window, run };
-}
-
-it("search page shows the search in the tab, waits for the new list and reads only its visible rows", async () =>
-{
-  const g = gmail(list([
-    { id: "thread-f:11", subject: "Faktura 1", attachment: true, senders: [["E.ON", "e-bill@eon.cz"], ["E.ON", "e-bill@eon.cz"], ["bob@example.com", "bob@example.com"]] },
-    { id: "thread-a:r-12", subject: "Faktura 2", unread: true }, { id: "thread-f:13", subject: "Faktura 3" }], "1–3 z 3"));
-  const result = await g.run("from:eon.cz faktura", 2);
-  expect(g.window.location.hash).toBe(`#search/${encodeURIComponent("from:eon.cz faktura")}`);
-  expect(result).toEqual({ kind: "results", range: "1–3 z 3", truncated: true, threads: [
-    { threadId: "thread-f:11", subject: "Faktura 1", from: ["E.ON <e-bill@eon.cz>", "bob@example.com"], date: "pá 6. 11. 2026 18:06", snippet: "Text of Faktura 1",
-      unread: false, hasAttachment: true },
-    { threadId: "thread-a:r-12", subject: "Faktura 2", from: ["Ann <ann@example.com>"], date: "pá 6. 11. 2026 18:06", snippet: "Text of Faktura 2",
-      unread: true, hasAttachment: false },
-  ] });
-});
-
-it("search page returns no conversations when Gmail shows its empty result cell", async () =>
-{
-  const g = gmail(`<div class="list"><table><tbody><tr><td class="TC">No messages matched your search.</td></tr></tbody></table></div>`);
-  expect(await g.run("nothing", 50)).toEqual({ kind: "results", range: null, truncated: false, threads: [] });
-});
-
-it("search page reads the shown list when the tab already shows that search", async () =>
-{
-  const g = gmail(null, `#search/${encodeURIComponent("a b").replace(/%20/g, "+")}`);
-  expect(await g.run("a b", 50)).toMatchObject({ kind: "results", threads: [{ threadId: "thread-f:1" }, { threadId: "thread-f:2" }] });
-  expect(g.window.location.hash).toBe("#search/a+b");
-});
-
-it("search page gives up when Gmail does not replace the list within 10 seconds", async () =>
-{
-  vi.useFakeTimers();
-  const g = gmail(null);
-  const result = g.run("x", 50);
-  await vi.advanceTimersByTimeAsync(10_500);
-  expect(await result).toEqual({ kind: "timeout" });
-});
-
-it.each([
-  [{}, "\"tabId\" and \"query\" are required"],
-  [{ query: "x" }, "\"tabId\" is required"],
-  [{ tabId: 5, limit: 0 }, "\"limit\" must be a number: a whole number from 1 to 100; got a number that does not fit"],
-  [{ tabId: "5", query: "x" }, "\"tabId\" must be a number"],
-  [{ tabId: 5, query: "x", folder: "inbox" }, "Unknown key \"folder\""],
-])("names the wrong key of %j", async (args, message) =>
-{
-  setup();
-  expect(await gmailSearch.run(args)).toMatchObject({ ok: false, code: "tool_args_invalid", message: expect.stringContaining(message) as unknown });
-});
-
-it("waits for a Gmail tab the agent has just opened to sign in", async () =>
-{
-  vi.useFakeTimers();
-  const s = setup();
-  s.get.mockImplementation((tabId: number) => Promise.resolve({ id: tabId, url: "", pendingUrl: "https://mail.google.com/mail/u/0/", status: "loading", discarded: false }));
-  let reads = 0;
-  s.executeScript.mockImplementation(injection => Promise.resolve([{ result: injection.world === "MAIN" ? ++reads < 4 ? { ...tabInfo, account: null } : tabInfo : found }]));
-  const result = gmailSearch.run({ tabId: 5, query: "x" });
-  await vi.advanceTimersByTimeAsync(2_000);
-  expect(await result).toMatchObject({ ok: true, value: { tabId: 5, account: "a@example.com" } });
-  expect(reads).toBe(4);
-});
-
-it("names the step that failed", async () =>
+it("asks for a reload when the tab has no Gmail client data", async () =>
 {
   const s = setup();
-  s.executeScript.mockImplementation(injection => injection.world === "MAIN" ? Promise.resolve([{ result: tabInfo }]) : Promise.reject(new Error("Frame was removed")));
-  expect(await gmailSearch.run({ tabId: 5, query: "x" })).toMatchObject({ ok: false, code: "extension_error",
-    message: expect.stringContaining("Could not search Gmail: the step \"show the search in tab 5\" failed") as unknown });
+  s.executeScript.mockImplementation((injection: { func: unknown }) => Promise.resolve([{ result: (injection.func === gmailSyncPage ? { kind: "no_client" } : tabInfo) as typeof tabInfo }]));
+  expect(await gmailSearch.run({ tabId: 5, query: "x" })).toMatchObject({ ok: false, code: "extension_error", message: expect.stringContaining("reload that tab") as unknown });
 });

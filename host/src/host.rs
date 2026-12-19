@@ -474,11 +474,16 @@ fn relay(line: &[u8], shared: &Shared) -> Result<Relay, Value> {
   for frame in frames {
     shared.send(frame);
   }
-  let limit = if files.is_empty() {
+  let requested_timeout = relayed
+    .get("timeoutMs")
+    .and_then(protocol::integer)
+    .map(|ms| Duration::from_millis(ms as u64));
+  let default_limit = if files.is_empty() {
     shared.timing.request
   } else {
     shared.timing.request_with_files
   };
+  let limit = requested_timeout.unwrap_or(default_limit);
   Ok(Relay { id, answer, limit })
 }
 
@@ -602,6 +607,27 @@ mod tests {
       .send(json!({ "id": next["id"], "ok": true, "profile": profile, "value": 2 }))
       .await;
     assert_eq!(answer(&mut second).await["value"], 2);
+    drop(browser.stdin);
+    assert_eq!(task.await.unwrap(), 0);
+  }
+
+  #[tokio::test]
+  async fn honors_request_timeout_ms_beyond_default_limit() {
+    let (mut browser, task) = start();
+    let pipe = ready(&mut browser).await;
+    let mut client = BufReader::new(connect(&pipe).await);
+    client
+      .get_mut()
+      .write_all(b"{\"op\":\"call\",\"protocolVersion\":4,\"tool\":\"t\",\"caller\":\"c\",\"timeoutMs\":1000}\n")
+      .await
+      .unwrap();
+    let request = browser.next().await;
+    sleep(Duration::from_millis(400)).await;
+    let profile = browser.profile.clone();
+    browser
+      .send(json!({ "id": request["id"], "ok": true, "profile": profile, "value": "late-ok" }))
+      .await;
+    assert_eq!(answer(&mut client).await["value"], "late-ok");
     drop(browser.stdin);
     assert_eq!(task.await.unwrap(), 0);
   }

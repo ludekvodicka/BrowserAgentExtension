@@ -12,6 +12,7 @@ pub const MAX_REQUEST_BYTES: usize = 36 * 1024 * 1024;
 pub const MAX_RESPONSE_BYTES: usize = 36 * 1024 * 1024;
 // The browser caps a native message at 1 MiB, so file data travels in chunks of whole base64 groups.
 pub const FILE_CHUNK_CHARS: usize = 800_000;
+pub const MAX_CALL_TIMEOUT_MS: i64 = 740_000;
 pub const PIPE_PREFIX: &str = "browser-agent-";
 pub const HOST_NAME: &str = "com.ludekvodicka.browser_agent";
 
@@ -115,6 +116,9 @@ fn is_tool(value: &Value) -> bool {
       .is_some_and(|hosts| hosts.iter().all(is_string))
     && tool.get("sensitive").is_some_and(Value::is_boolean)
     && tool.get("enabled").is_some_and(Value::is_boolean)
+    && tool
+      .get("maxTimeoutSeconds")
+      .is_none_or(|value| integer(value).is_some_and(|seconds| (1..=740).contains(&seconds)))
 }
 
 pub fn is_profile(value: &Value) -> bool {
@@ -161,6 +165,9 @@ pub fn is_request(value: &Value) -> bool {
             .as_array()
             .is_some_and(|files| files.len() <= 20 && files.iter().all(is_tool_file)),
         }
+        && request
+          .get("timeoutMs")
+          .is_none_or(|value| integer(value).is_some_and(|ms| (1_000..=MAX_CALL_TIMEOUT_MS).contains(&ms)))
     }
     _ => false,
   }
@@ -262,6 +269,15 @@ mod tests {
     ));
     assert!(!is_request(
       &json!({ "op": "call", "protocolVersion": 4, "tool": "t", "caller": "c", "files": [{ "name": "a", "data": "@@" }] })
+    ));
+    assert!(is_request(
+      &json!({ "op": "call", "protocolVersion": 4, "tool": "t", "caller": "c", "timeoutMs": 320_000 })
+    ));
+    assert!(!is_request(
+      &json!({ "op": "call", "protocolVersion": 4, "tool": "t", "caller": "c", "timeoutMs": 500 })
+    ));
+    assert!(!is_request(
+      &json!({ "op": "call", "protocolVersion": 4, "tool": "t", "caller": "c", "timeoutMs": 800_000 })
     ));
     assert!(!is_request(&json!({ "op": "watch", "protocolVersion": 4 })));
     assert!(!is_request(&json!({ "op": "describe", "protocolVersion": 4.5 })));

@@ -10,7 +10,8 @@ export function describeProfile(state: ProfileStateData, tools: readonly Browser
 {
   return { instanceId: state.instanceId, label: state.label, agentAccess: state.agentAccess, extensionVersion, protocolVersion,
     tools: tools.map(tool => ({ id: tool.id, section: tool.section, group: tool.group, title: tool.title,
-      hosts: tool.hosts, sensitive: tool.sensitive, enabled: state.enabledTools.includes(tool.id) })) };
+      hosts: tool.hosts, sensitive: tool.sensitive, enabled: state.enabledTools.includes(tool.id),
+      ...(tool.maxTimeoutSeconds !== undefined ? { maxTimeoutSeconds: tool.maxTimeoutSeconds } : {}) })) };
 }
 
 // Names what the user turns on in the settings page: the group switch that holds the tool, else "Allow all of <group>".
@@ -86,7 +87,8 @@ export function createDispatcher(state: ProfileState, log: RequestLog, tools: re
         current = await state.read();
         if (!current.agentAccess || !current.enabledTools.includes(tool.id))
           return refuse(current.agentAccess ? "tool_denied" : "access_off", "Access was revoked before the tool started.");
-        const result = await tool.run(request.args, request.files ?? [], { caller: request.caller });
+        const result = await tool.run(request.args, request.files ?? [], { caller: request.caller,
+          ...(request.timeoutMs !== undefined ? { timeoutMs: request.timeoutMs } : {}) });
         if (result.ok)
         {
           if (result.file !== undefined && !tool.sensitive)

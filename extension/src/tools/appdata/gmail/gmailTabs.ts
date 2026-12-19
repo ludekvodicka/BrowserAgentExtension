@@ -1,4 +1,6 @@
+import type { ToolFile } from "../../../../../shared/protocol.ts";
 import type { ToolFailure } from "../../browserTool.ts";
+import { typedFiles } from "../../fileTypes.ts";
 import { agentTabs } from "../../browser/tabs/agentTabs.ts";
 import { accountRule, invalidArgs, tabIdRule, threadIdRule } from "./gmailArgs.ts";
 import type { GmailArgs } from "./gmailArgs.ts";
@@ -154,10 +156,10 @@ export async function openConversation(tab: GmailTab): Promise<GmailTab | ToolFa
 }
 
 // Opens a reply (or takes the tab's only compose window), types the body, reads it back and attaches the files.
-export async function fillCompose(tabId: number, request: GmailComposeRequest): Promise<Filled | ComposeRefusal>
+export async function fillCompose(tabId: number, request: Omit<GmailComposeRequest, "files"> & { files: ToolFile[] }): Promise<Filled | ComposeRefusal>
 {
   const { from } = request;
-  const [injection] = await chrome.scripting.executeScript({ target: { tabId }, func: gmailComposePage, args: [request] });
+  const [injection] = await chrome.scripting.executeScript({ target: { tabId }, func: gmailComposePage, args: [{ ...request, files: typedFiles(request.files) }] });
   const result = injection?.result;
   if (!result)
     throw new GmailStepError(`the script in tab ${tabId} returned no result; the tab navigated or reloaded`);

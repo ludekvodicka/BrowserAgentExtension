@@ -137,6 +137,26 @@ it("requestAccess returns immediately with caller and polling reports denial wit
   expect(await request.run({ ...args, approve: true })).toMatchObject({ code: "tool_args_invalid" });
 });
 
+it("names the current origin of a redirected tab an agent opened, but never of a tab the user opened", async () =>
+{
+  const owned = new Set(["agentTab:9"]);
+  const getTargets = vi.fn(() => Promise.resolve([{ type: "page", tabId: 9, url: "https://www.market.example/add#DE" },
+    { type: "page", tabId: 10, url: "https://private.example/mail" }]));
+  Object.assign(chrome.storage.session, { get: vi.fn((key: string) => Promise.resolve(owned.has(key) ? { [key]: true } : {})) });
+  Object.assign(chrome, { debugger: { getTargets } });
+  // Without host permission for the new origin, chrome.tabs gives no URL.
+  vi.mocked(chrome.tabs.get).mockImplementation((tabId: number) => Promise.resolve({ id: tabId, windowId: 1, status: "complete" } as chrome.tabs.Tab));
+  const tool = (id: string) => pageTools.find(item => item.id === id)!;
+  expect(await tool("page.accessStatus").run({ tabId: 9 })).toMatchObject({ ok: true, value: { origin: "https://www.market.example", status: "not_requested" } });
+  expect(await tool("page.snapshot").run({ tabId: 9 })).toMatchObject({ code: "permission_missing",
+    message: expect.stringContaining("no grant for https://www.market.example") as unknown });
+  expect(await tool("page.accessStatus").run({ tabId: 10 })).toMatchObject({ code: "tool_args_invalid",
+    message: expect.stringContaining("The tab URL is unavailable") as unknown });
+  expect(await tool("page.snapshot").run({ tabId: 10 })).toMatchObject({ code: "permission_missing", message: expect.stringContaining("no accessible web URL") as unknown });
+  expect(JSON.stringify(await tool("page.snapshot").run({ tabId: 10 }))).not.toContain("private.example");
+  expect(getTargets).toHaveBeenCalledTimes(2);
+});
+
 it("screenshots require an active, granted tab and are sensitive, bounded, and discarded after a tab switch", async () =>
 {
   const access = new SiteAccess();
@@ -533,6 +553,20 @@ it("reads the current value of input, textarea and select fields as text and htm
   expect(html.content).toMatch(/<option value="b" selected="">Idea/);
   expect(html.content).toMatch(/type="checkbox" aria-label="Notify" checked=""/);
   expect(html.content).not.toMatch(/fixture|typed-secret/);
+});
+
+it("names a field by its wrapping label without the field's own text, so snapshot and role+name agree after typing", () =>
+{
+  const p = page("<label><span>Popis</span><div><textarea></textarea></div></label>"
+    + "<span id=\"cap\">Cena</span><div aria-labelledby=\"cap\" role=\"textbox\" contenteditable=\"true\"></div>");
+  const area = p.document.querySelector("textarea")!;
+  const editor = p.document.querySelector<HTMLElement>("[contenteditable]")!;
+  // React keeps a controlled textarea's defaultValue, its text content, equal to the typed value.
+  area.defaultValue = "Prodám kočárek";
+  editor.textContent = "1200";
+  expect(p.execute(command({ filterRole: "textbox" }))).toMatchObject({ ok: true, elements: [{ role: "textbox", name: "Popis", value: "Prodám kočárek" }, { role: "textbox", name: "Cena" }] });
+  expect(p.execute(command({ operation: "read", locator: { role: "textbox", name: "Popis" } }))).toMatchObject({ ok: true, content: "Prodám kočárek" });
+  expect(p.execute(command({ operation: "read", locator: { role: "textbox", name: "Cena" } }))).toMatchObject({ ok: true, content: "1200" });
 });
 
 it("locates by a unique query, keeps the innermost match, and narrows a role by query", () =>

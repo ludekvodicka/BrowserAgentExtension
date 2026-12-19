@@ -419,3 +419,15 @@ it("tabs lists page tabs of every profile, filtered by URL, and calls no profile
   expect(on.calls).toEqual([{ op: "call", protocolVersion, tool: "page.tabs", caller: "claude" }, { op: "call", protocolVersion, tool: "page.tabs", caller: "claude" }]);
   expect([...off.calls, ...closed.calls, ...old.calls]).toEqual([]);
 });
+
+it("forwards --timeout and tool maxTimeoutSeconds as timeoutMs on call", async () =>
+{
+  const fixture = await serve([{ ...tool("fixture.wait"), maxTimeoutSeconds: 620 }, tool("fixture.fast")],
+    request => ({ ok: true, profile: fixture.profile, value: { timeoutMs: request.timeoutMs ?? null } }));
+  const id = fixture.profile.instanceId;
+  expect(await runCli(["call", id, "fixture.wait"])).toMatchObject({ exitCode: 0, output: { ok: true, value: { timeoutMs: 620_000 } } });
+  expect(await runCli(["call", id, "fixture.fast", "--timeout", "120"])).toMatchObject({ exitCode: 0, output: { ok: true, value: { timeoutMs: 140_000 } } });
+  expect(await runCli(["call", id, "fixture.fast"])).toMatchObject({ exitCode: 0, output: { ok: true, value: { timeoutMs: null } } });
+  expect(await runCli(["call", id, "fixture.fast", "--timeout", "0"])).toMatchObject({ exitCode: 2, output: { code: "usage" } });
+  expect(await runCli(["call", id, "fixture.fast", "--timeout", "601"])).toMatchObject({ exitCode: 2, output: { code: "usage" } });
+});

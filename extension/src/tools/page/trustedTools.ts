@@ -1,5 +1,7 @@
 import { isRecord } from "../../../../shared/protocol.ts";
 import type { ToolFile } from "../../../../shared/protocol.ts";
+import { typedFiles } from "../fileTypes.ts";
+import type { TypedFile } from "../fileTypes.ts";
 import type { BrowserTool, ToolFailure, ToolResult } from "../browserTool.ts";
 import { debuggerSessions } from "./debuggerSessions.ts";
 import type { ChildTarget, Send } from "./debuggerSessions.ts";
@@ -325,7 +327,7 @@ async function performPointer(send: Send, targets: () => ChildTarget[], tabId: n
 
 // Runs on the chosen file input in an isolated world of its frame (Runtime.callFunctionOn), where page
 // scripts cannot replace DataTransfer or File. Sets the files and fires the events of a person's choice.
-export function setInputFiles(this: HTMLInputElement, files: ToolFile[]): string[]
+export function setInputFiles(this: HTMLInputElement, files: TypedFile[]): string[]
 {
   const transfer = new DataTransfer();
   for (const file of files)
@@ -334,7 +336,7 @@ export function setInputFiles(this: HTMLInputElement, files: ToolFile[]): string
     const bytes = new Uint8Array(binary.length);
     for (let index = 0; index < binary.length; index++)
       bytes[index] = binary.charCodeAt(index);
-    transfer.items.add(new File([bytes], file.name));
+    transfer.items.add(new File([bytes], file.name, { type: file.type }));
   }
   this.files = transfer.files;
   this.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
@@ -377,7 +379,7 @@ async function performUpload(send: Send, targets: () => ChildTarget[], tabId: nu
     const world = await send("Page.createIsolatedWorld", { frameId, worldName: "browser-agent-upload" }, chooser.sessionId) as { executionContextId: number };
     const node = await send("DOM.resolveNode", { backendNodeId, executionContextId: world.executionContextId }, chooser.sessionId) as { object: { objectId: string } };
     const set = await send("Runtime.callFunctionOn", { objectId: node.object.objectId, functionDeclaration: setInputFiles.toString(),
-      arguments: [{ value: files }], returnByValue: true }, chooser.sessionId) as { result: { value?: unknown }; exceptionDetails?: { text: string } };
+      arguments: [{ value: typedFiles(files) }], returnByValue: true }, chooser.sessionId) as { result: { value?: unknown }; exceptionDetails?: { text: string } };
     if (set.exceptionDetails || !Array.isArray(set.result.value))
       return missing(`The file input did not take the files${set.exceptionDetails ? `: ${set.exceptionDetails.text}` : ""}.`);
     return { ok: true, value: { ...clickValue, status: "uploaded", files: set.result.value } };
